@@ -1,4 +1,4 @@
-# PrintSDF
+﻿# PrintSDF
 
 **A manufacturability-aware SDF modeling tool with in-domain defect detection and repair.**
 
@@ -20,7 +20,7 @@ checked instead of assumed.
 | SDF interface draft (`include/printsdf/sdf.h`), frozen at end of W1 | done |
 | Core primitives + CSG (sphere, box, plane, union, intersection, subtraction, smooth union) | done |
 | Unit tests (analytic values, gradients, Lipschitz bounds, AABBs) | done, `ctest` green |
-| CPU reference renderer (sphere tracing → PPM) | done |
+| CPU reference renderer (sphere tracing → PPM) | done — see docs/w0-demo.png |
 | GLFW/ImGui interactive viewer | W1 |
 | GPU backend (GLSL code generation) | W1 |
 
