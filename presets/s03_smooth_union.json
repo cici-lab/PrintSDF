@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "s03_smooth_union",
+  "root": {
+    "type": "smooth_union", "k": 0.18,
+    "a": { "type": "sphere", "radius": 0.5 },
+    "b": { "type": "box", "half": [0.45, 0.12, 0.45] }
+  }
+}

@@ -1,0 +1,37 @@
+# build
+build*/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+
+# binaries
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.dll
+*.pdb
+*.ilk
+*.exp
+
+# editor / os
+.vs/
+.idea/
+.vscode/
+*.user
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# outputs (keep the scripts, not the results)
+out/*.ppm
+out/*.png
+exp/data/*
+!exp/data/.gitkeep

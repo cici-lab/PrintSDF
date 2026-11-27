@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "name": "s05_thin_shell",
+  "root": { "type": "subtraction", "a": { "type": "sphere", "radius": 0.6 }, "b": { "type": "sphere", "radius": 0.57 } }
+}

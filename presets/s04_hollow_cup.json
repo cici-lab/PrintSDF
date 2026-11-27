@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "s04_hollow_cup",
+  "root": {
+    "type": "subtraction",
+    "a": { "type": "sphere", "radius": 0.55 },
+    "b": { "type": "sphere", "radius": 0.42 }
+  }
+}

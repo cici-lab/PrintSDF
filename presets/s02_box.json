@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "name": "s02_box",
+  "root": { "type": "box", "half": [0.5, 0.35, 0.4] }
+}
