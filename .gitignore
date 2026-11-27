@@ -1,4 +1,4 @@
-# build
+﻿# build
 build*/
 out/
 cmake-build-*/
@@ -35,3 +35,7 @@ out/*.ppm
 out/*.png
 exp/data/*
 !exp/data/.gitkeep
+
+# render output at repo root
+out.ppm
+*.ppm
