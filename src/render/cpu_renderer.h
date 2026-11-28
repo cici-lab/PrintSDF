@@ -28,11 +28,16 @@ struct RenderStats {
 };
 
 // Sphere-traces the field into an 8-bit RGB buffer (row-major, top row first).
-// This is the CPU reference backend: the GPU shader must match it pixel by pixel.
 void render_cpu(const SdfNode& node, const Camera& camera, const RenderSettings& settings,
                 unsigned char* rgb, RenderStats* stats);
 
-// Writes a binary PPM (P6). Returns false if the file cannot be opened.
+// Same, split into horizontal bands across worker threads (interactive preview).
+void render_cpu_threaded(const SdfNode& node, const Camera& camera, const RenderSettings& settings,
+                         unsigned char* rgb, RenderStats* stats, int threads);
+
 bool write_ppm(const std::string& path, int width, int height, const unsigned char* rgb);
+
+// Orbit camera helper used by the viewer.
+Camera orbit_camera(float yaw_radians, float pitch_radians, float distance);
 
 }  // namespace printsdf

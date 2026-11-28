@@ -39,3 +39,10 @@ exp/data/*
 # render output at repo root
 out.ppm
 *.ppm
+
+scene.json
+selftest_scene.json
+selftest_mesh.obj
+selftest_mesh.stl
+out.obj
+out.stl

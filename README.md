@@ -12,17 +12,23 @@ checked instead of assumed.
 
 ---
 
-## Status — W0 (2026-11-17)
+## Status - W1 (2026-11-23)
 
 | Deliverable | State |
 |---|---|
-| Repository, build system, directory layout | done |
-| SDF interface draft (`include/printsdf/sdf.h`), frozen at end of W1 | done |
-| Core primitives + CSG (sphere, box, plane, union, intersection, subtraction, smooth union) | done |
-| Unit tests (analytic values, gradients, Lipschitz bounds, AABBs) | done, `ctest` green |
-| CPU reference renderer (sphere tracing → PPM) | done — see docs/w0-demo.png |
-| GLFW/ImGui interactive viewer | W1 |
-| GPU backend (GLSL code generation) | W1 |
+| Repository, build system, CI | done |
+| SDF interface (`eval` / `grad` / `lipschitz` / `aabb` / `write_json`) | done, frozen |
+| Primitives: sphere, box, plane (analytic distance and gradient) | done |
+| CSG: union, intersection, subtraction, smooth union | done |
+| **Interactive viewer** (Win32 window, threaded software sphere tracer) | **done** - see `docs/viewer-shot.png` |
+| **Sculpt loop**: orbit/zoom + keys drive radius, box size, blend width, CSG mode | **done** |
+| **Save / load** (`scene.json`) | **done** |
+| **Mesh export** (dual-grid surface nets -> OBJ + STL, watertight report) | **done** |
+| CPU reference renderer + CLI (render / eval / save / load / export / selftest) | done |
+| GPU backend (GLSL codegen) | W2 |
+| Marching Cubes exporter (M4) | W2 - surface nets is the W1 stand-in |
+
+![interactive viewer](docs/viewer-shot.png)
 
 ## Build
 
@@ -50,11 +56,38 @@ cmake -B build-viewer -DPRINTSDF_BUILD_VIEWER=ON
 
 ## Run
 
+Build the viewer (no external dependencies on Windows):
+
 ```bash
-./build/printsdf_cli demo                 # render a demo scene to out.ppm
-./build/printsdf_cli eval 0.3 0 0         # signed distance at a point
-./build/printsdf_cli eval -1.2 0.4 0      # inside is negative
-./build/printsdf_cli json sphere          # dump a scene as JSON
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRINTSDF_BUILD_VIEWER=ON
+cmake --build build
+./build/printsdf_viewer
+```
+
+**Viewer controls**
+
+| Input | Action |
+|---|---|
+| drag left mouse | orbit |
+| wheel | zoom |
+| `M` | cycle CSG mode (union / smooth union / subtract / sphere only) |
+| `A` / `a` | sphere radius -/+ |
+| `B` / `b` | box size -/+ |
+| `K` / `k` | blend width -/+ |
+| `E` | export `out.obj` + `out.stl` (96³) and report topology |
+| `S` / `O` | save / reload `scene.json` |
+| `H` | toggle help overlay |
+| `Esc` | quit |
+
+**Command line**
+
+```bash
+./build/printsdf_cli demo 800 600          # render the default scene to out.ppm
+./build/printsdf_cli eval 0.6 0 0 sphere   # f, grad, K, safe step at a point
+./build/printsdf_cli export out.obj 64     # mesh export + watertight/topology report
+./build/printsdf_cli save scene.json       # write the editable scene
+./build/printsdf_cli load scene.json       # read it back
+./build/printsdf_cli selftest              # save -> load -> render -> export round trip
 ```
 
 ## Layout

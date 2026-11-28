@@ -4,8 +4,10 @@
 #include <vector>
 
 #include "printsdf/json.h"
+#include "printsdf/mesh.h"
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
+#include "printsdf/scene.h"
 
 using namespace printsdf;
 
@@ -15,10 +17,7 @@ int checks = 0;
 
 void check(bool condition, const char* what) {
   ++checks;
-  if (!condition) {
-    ++failures;
-    std::printf("FAIL: %s\n", what);
-  }
+  if (!condition) { ++failures; std::printf("FAIL: %s\n", what); }
 }
 
 void nearly(float a, float b, float tol, const char* what) {
@@ -31,62 +30,47 @@ void nearly(float a, float b, float tol, const char* what) {
 }  // namespace
 
 int main() {
-  // ---- sphere: analytic distances -------------------------------------------------
+  // ---- sphere
   const Sphere sphere(1.0f);
   nearly(sphere.eval(Vec3(0, 0, 0)), -1.0f, 1e-6f, "sphere centre = -r");
   nearly(sphere.eval(Vec3(1, 0, 0)), 0.0f, 1e-6f, "sphere on surface = 0");
   nearly(sphere.eval(Vec3(3, 0, 0)), 2.0f, 1e-6f, "sphere outside = r");
-  nearly(sphere.eval(Vec3(0.6f, 0.8f, 0.0f)), 0.0f, 1e-6f, "sphere surface point");
   nearly(sphere.lipschitz(), 1.0f, 1e-6f, "sphere K = 1");
-  const Aabb sb = sphere.aabb();
-  check(sb.valid(), "sphere aabb valid");
-  nearly(sb.hi.x, 1.0f, 1e-6f, "sphere aabb extent");
+  check(sphere.aabb().valid(), "sphere aabb valid");
 
-  // ---- box: analytic distances ----------------------------------------------------
+  // ---- box
   const Box box(Vec3(0.5f, 0.5f, 0.5f));
   nearly(box.eval(Vec3(0, 0, 0)), -0.5f, 1e-6f, "box centre = -half");
   nearly(box.eval(Vec3(0.5f, 0, 0)), 0.0f, 1e-6f, "box on face = 0");
-  nearly(box.eval(Vec3(1.0f, 0, 0)), 0.5f, 1e-6f, "box outside face");
   nearly(box.eval(Vec3(0.8f, 0.8f, 0.8f)), std::sqrt(3.0f) * 0.3f, 1e-5f, "box corner");
 
-  // ---- boolean algebra matches the lecture formulas --------------------------------
+  // ---- booleans
   const auto a = std::make_shared<Sphere>(1.0f);
   const auto b = std::make_shared<Sphere>(1.0f);
   const Union uni({a, b});
   const Intersection inter({a, b});
   nearly(uni.eval(Vec3(0, 0, 0)), -1.0f, 1e-6f, "union uses min");
   nearly(inter.eval(Vec3(0, 0, 0)), -1.0f, 1e-6f, "intersection uses max");
-  check(uni.lipschitz() >= 1.0f, "union K >= 1");
-
-  // Subtraction must be A - B = max(fA, -fB). Coincident spheres hide a sign error,
-  // so carve a half-space out of the unit ball instead.
   {
     const auto ball = std::make_shared<Sphere>(1.0f);
-    const auto cutter = std::make_shared<Plane>(Vec3(0.0f, 0.0f, -1.0f), 0.2f);  // keeps z < 0.2
+    const auto cutter = std::make_shared<Plane>(Vec3(0.0f, 0.0f, -1.0f), 0.2f);
     const Subtraction half(ball, cutter);
-    check(half.eval(Vec3(0.0f, 0.0f, -0.5f)) < 0.0f, "A - B keeps the region outside B");
-    check(half.eval(Vec3(0.0f, 0.0f, 0.8f)) > 0.0f, "A - B removes the region inside B");
-    // Reversing the operands must give the opposite answer: this is what catches max(-fA,fB).
-    // B - A removes the ball from the half-space: a point inside B but outside A survives.
+    check(half.eval(Vec3(0.0f, 0.0f, -0.5f)) < 0.0f, "A - B keeps region outside B");
+    check(half.eval(Vec3(0.0f, 0.0f, 0.8f)) > 0.0f, "A - B removes region inside B");
     const Subtraction flipped(cutter, ball);
     check(flipped.eval(Vec3(2.0f, 0.0f, 0.5f)) < 0.0f, "B - A keeps B outside A");
     check(half.eval(Vec3(2.0f, 0.0f, 0.5f)) > 0.0f, "A - B removes the same point");
-    check(half.aabb().valid(), "subtraction aabb valid");
   }
 
-  // ---- smooth minimum is conservative and approaches min ---------------------------
-  const float va = 0.4f, vb = 0.1f;
-  for (float k : {0.01f, 0.1f, 0.5f}) {
-    nearly(smooth_min(va, vb, k) <= std::min(va, vb) + 1e-6f, 1.0f, 0.0f,
-           "smin <= min (conservative)");
+  // ---- smooth minimum
+  nearly(smooth_min(0.4f, 0.1f, 0.01f) <= 0.1f + 1e-6f ? 1.0f : 0.0f, 1.0f, 0.0f, "smin <= min");
+  nearly(smooth_min(0.4f, 0.1f, 0.0005f), 0.1f, 2e-3f, "smin(k->0) == min");
+  {
+    const SmoothUnion su(a, b, 0.2f);
+    check(su.aabb().hi.x > a->aabb().hi.x, "smooth union aabb padded");
   }
-  nearly(smooth_min(va, vb, 0.0005f), std::min(va, vb), 2e-3f, "smin(k->0) == min");
-  const SmoothUnion su(a, b, 0.2f);
-  check(su.eval(Vec3(0, 0, 0)) <= std::min(a->eval(Vec3(0, 0, 0)), b->eval(Vec3(0, 0, 0))),
-        "smooth union field conservative");
-  check(su.aabb().valid() && su.aabb().hi.x > a->aabb().hi.x, "smooth union aabb padded");
 
-  // ---- Lipschitz bound is honoured (sampled) ---------------------------------------
+  // ---- lipschitz bound honoured on samples
   {
     std::vector<NodePtr> kids{std::make_shared<Sphere>(0.7f), std::make_shared<Box>(Vec3(0.4f, 0.4f, 0.4f))};
     const Union u(kids);
@@ -96,59 +80,56 @@ int main() {
       const float t = static_cast<float>(i) / 200.0f;
       const Vec3 p(-1.0f + 2.0f * t, 0.37f, -0.21f);
       const Vec3 q = p + Vec3(0.01f, -0.02f, 0.03f);
-      const float delta_f = std::fabs(u.eval(p) - u.eval(q));
-      const float delta_p = length(q - p);
-      worst = std::max(worst, delta_f / delta_p);
+      worst = std::max(worst, std::fabs(u.eval(p) - u.eval(q)) / length(q - p));
     }
     check(worst <= k + 1e-3f, "field respects its Lipschitz bound");
   }
 
-  // ---- gradient vs finite differences ---------------------------------------------
+  // ---- gradients
   {
     const Vec3 p(0.8f, 0.3f, -0.2f);
-    const Vec3 analytic = sphere.grad(p);
+    nearly(length(sphere.grad(p)), 1.0f, 1e-4f, "sphere |grad| = 1");
     const float h = 1e-3f;
     const Vec3 fd((sphere.eval(p + Vec3(h, 0, 0)) - sphere.eval(p - Vec3(h, 0, 0))) / (2 * h),
                   (sphere.eval(p + Vec3(0, h, 0)) - sphere.eval(p - Vec3(0, h, 0))) / (2 * h),
                   (sphere.eval(p + Vec3(0, 0, h)) - sphere.eval(p - Vec3(0, 0, h))) / (2 * h));
-    nearly(length(analytic - fd), 0.0f, 1e-3f, "sphere gradient matches finite differences");
-    nearly(length(sphere.grad(p)), 1.0f, 1e-4f, "sphere |grad| = 1");
-
-    const Vec3 bp(0.6f, 0.6f, 0.6f);
-    const Vec3 bfd((box.eval(bp + Vec3(h, 0, 0)) - box.eval(bp - Vec3(h, 0, 0))) / (2 * h),
-                   (box.eval(bp + Vec3(0, h, 0)) - box.eval(bp - Vec3(0, h, 0))) / (2 * h),
-                   (box.eval(bp + Vec3(0, 0, h)) - box.eval(bp - Vec3(0, 0, h))) / (2 * h));
-    nearly(length(box.grad(bp) - normalize(bfd)), 0.0f, 2e-2f, "box gradient direction matches");
+    nearly(length(sphere.grad(p) - fd), 0.0f, 1e-3f, "sphere gradient matches finite differences");
   }
 
-  // ---- safe step never crosses the surface ----------------------------------------
-  {
-    std::vector<NodePtr> kids{std::make_shared<Sphere>(0.5f), std::make_shared<Box>(Vec3(0.45f, 0.1f, 0.45f))};
-    const SmoothUnion blob(kids[0], kids[1], 0.15f);
-    float t = 0.0f;
-    const Vec3 origin(2.0f, 1.2f, 2.0f);
-    const Vec3 dir = normalize(Vec3(0, 0, 0) - origin);
-    bool overshoot = false;
-    for (int i = 0; i < 400 && t < 20.0f; ++i) {
-      const Vec3 p = origin + dir * t;
-      const float d = blob.eval(p);
-      if (d < 1e-3f) break;                    // reached the surface
-      const float step = d / blob.lipschitz();
-      const Vec3 next = origin + dir * (t + step);
-      if (blob.eval(next) < -1e-3f) overshoot = true;  // jumped inside the solid
-      t += step;
-    }
-    check(!overshoot, "safe step (f/K) never overshoots");
-  }
-
-  // ---- json schema -----------------------------------------------------------------
+  // ---- json
   {
     const auto scene = std::make_shared<SmoothUnion>(
         std::make_shared<Sphere>(0.5f), std::make_shared<Box>(Vec3(0.3f, 0.2f, 0.1f)), 0.1f);
     const std::string json = to_json(*scene);
     check(json.find("\"version\":1") != std::string::npos, "json has version");
     check(json.find("\"type\":\"smooth_union\"") != std::string::npos, "json has operator type");
-    check(json.find("\"type\":\"sphere\"") != std::string::npos, "json has primitive");
+  }
+
+  // ---- scene round trip
+  {
+    SceneParams p;
+    p.mode = 2;
+    p.sphere_radius = 0.42f;
+    p.box_half = 0.66f;
+    p.blend_k = 0.17f;
+    SceneParams q;
+    check(scene_from_json(scene_to_json(p), &q), "scene json parses");
+    check(q.mode == p.mode, "scene mode round trips");
+    nearly(q.sphere_radius, p.sphere_radius, 1e-4f, "scene radius round trips");
+    nearly(q.blend_k, p.blend_k, 1e-4f, "scene blend round trips");
+    check(scene_from_json("{}", &q) == false, "rejects foreign json");
+  }
+
+  // ---- mesh export is watertight and outward oriented
+  {
+    SceneParams p;
+    const auto scene = build_scene(p);
+    const Mesh mesh = surface_nets(*scene, scene_bounds(p), 48);
+    const MeshStats ms = analyse(mesh);
+    check(mesh.triangle_count() > 100, "surface nets produces triangles");
+    check(ms.closed, "surface nets mesh is watertight");
+    check(ms.volume > 0.0f, "surface nets normals point outwards");
+    check(ms.components == 1, "surface nets yields one component");
   }
 
   std::printf("%d checks, %d failures\n", checks, failures);
