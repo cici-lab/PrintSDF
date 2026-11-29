@@ -74,12 +74,34 @@ void Subtraction::write_json(std::ostream& os) const {
   os << "}";
 }
 
+void Translate::write_json(std::ostream& os) const {
+  os << "{\"type\":\"translate\",\"offset\":[" << offset_.x << "," << offset_.y << ","
+     << offset_.z << "],\"child\":";
+  child_->write_json(os);
+  os << "}";
+}
+
 // Quadratic polynomial smooth minimum (Inigo Quilez). Always <= min(a, b), so the field
 // stays conservative: sphere tracing may take slightly smaller steps but never overshoots.
 float smooth_min(float a, float b, float k) {
   if (k <= 0.0f) return std::min(a, b);
   const float h = std::clamp(0.5f + 0.5f * (b - a) / k, 0.0f, 1.0f);
   return (b * (1.0f - h) + a * h) - k * h * (1.0f - h);
+}
+
+// smax(a, b, k) = -smin(-a, -b, k): a smooth maximum, still conservative for sphere tracing.
+float smooth_max(float a, float b, float k) { return -smooth_min(-a, -b, k); }
+
+float SmoothSubtraction::eval(const Vec3& p) const {
+  return smooth_max(a_->eval(p), -b_->eval(p), k_);
+}
+
+void SmoothSubtraction::write_json(std::ostream& os) const {
+  os << "{\"type\":\"smooth_subtraction\",\"k\":" << k_ << ",\"a\":";
+  a_->write_json(os);
+  os << ",\"b\":";
+  b_->write_json(os);
+  os << "}";
 }
 
 float SmoothUnion::eval(const Vec3& p) const { return smooth_min(a_->eval(p), b_->eval(p), k_); }

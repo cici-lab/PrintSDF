@@ -46,3 +46,30 @@ viewer smoke test (scripted keys S, E, then A x6)
 - Rotation of `box_height` / non-uniform box is not exposed in the UI.
 - The viewer's HUD is drawn with GDI, so it does not scale with the window.
 - Export resolution is fixed at 96³ in the viewer; the CLI takes a resolution argument.
+
+## Six showcase models (added on request)
+
+Keys `1`..`6` in the viewer switch between six models; `0` returns to the sculptable scene.
+All six are rotatable, savable and exportable. Verified with `printsdf_cli selftest` at 128^3:
+
+| # | preset | triangles | boundary edges | non-manifold | components | volume | watertight |
+|---|---|---|---|---|---|---|---|
+| 1 | sphere | 144,492 | 0 | 0 | 1 | 0.90451 | yes |
+| 2 | box | 177,628 | 0 | 0 | 1 | 0.55981 | yes |
+| 3 | dumbbell | 160,956 | 0 | 0 | 1 | 0.15648 | yes |
+| 4 | cup | 167,116 | 0 | 0 | 1 | 0.38271 | yes |
+| 5 | thin shell (cut) | 135,868 | 0 | 0 | 1 | 0.10361 | yes |
+| 6 | bridge | 125,416 | 0 | 0 | 1 | 0.10366 | yes |
+
+Two defects were found by this check and fixed:
+
+1. **Component counting was wrong.** Surface nets emits a vertex for every sign-changing cell, but
+   cells that never contribute a quad leave orphan vertices; counting them inflated the component
+   count (the dumbbell reported 53 components). Components are now counted over referenced vertices.
+2. **The cup rim was non-manifold.** A hard subtraction leaves a razor edge, and surface nets puts
+   the two sheets of that edge in the same cell (280 non-manifold edges at 64^3). The rim is now a
+   smooth subtraction with k = 0.10 and the wall is thicker; at 128^3 it is clean.
+
+A third limitation is documented rather than fixed: a *closed* hollow shell genuinely has two
+boundary surfaces (outer and inner), so it reports two components by construction. That is why the
+preset was cut in half - it makes the wall visible and keeps the mesh a single component.

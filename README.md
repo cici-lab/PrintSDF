@@ -22,7 +22,8 @@ checked instead of assumed.
 | CSG: union, intersection, subtraction, smooth union | done |
 | **Interactive viewer** (Win32 window, threaded software sphere tracer) | **done** - see `docs/viewer-shot.png` |
 | **Sculpt loop**: orbit/zoom + keys drive radius, box size, blend width, CSG mode | **done** |
-| **Save / load** (`scene.json`) | **done** |
+| **Six showcase models** (keys 1-6, all rotatable / savable / exportable) | **done** - see `docs/presets-grid.png` |
+| **Save / load** (`scene.json`, including which preset is active) | **done** |
 | **Mesh export** (dual-grid surface nets -> OBJ + STL, watertight report) | **done** |
 | CPU reference renderer + CLI (render / eval / save / load / export / selftest) | done |
 | GPU backend (GLSL codegen) | W2 |
@@ -68,6 +69,8 @@ cmake --build build
 
 | Input | Action |
 |---|---|
+| `1` … `6` | switch between the six showcase models (sphere, box, dumbbell, cup, thin shell, bridge) |
+| `0` | back to the sculptable custom scene |
 | drag left mouse | orbit |
 | wheel | zoom |
 | `M` | cycle CSG mode (union / smooth union / subtract / sphere only) |

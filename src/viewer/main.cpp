@@ -59,10 +59,14 @@ void render_frame(AppState& app) {
   RenderSettings rs;
   rs.width = kRenderWidth;
   rs.height = kRenderHeight;
-  const ULONGLONG t0 = GetTickCount64();
+  LARGE_INTEGER freq, t0, t1;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&t0);
   const int workers = 6;
   render_cpu_threaded(*scene, cam, rs, app.rgb.data(), &app.stats, workers);
-  app.last_frame_ms = static_cast<double>(GetTickCount64() - t0);
+  QueryPerformanceCounter(&t1);
+  app.last_frame_ms = 1000.0 * static_cast<double>(t1.QuadPart - t0.QuadPart) /
+                      static_cast<double>(freq.QuadPart);
   app.dirty = false;
 }
 
@@ -90,10 +94,16 @@ void draw_hud(HDC dc, const AppState& app) {
   const float bh = app.params.box_half;
   const float k = app.params.blend_k;
   char line[256];
-  std::snprintf(line, sizeof(line), "mode %d   sphere r %.2f   box %.2f   blend k %.3f", app.params.mode, r, bh, k);
+  if (app.params.preset >= 1 && app.params.preset <= 6) {
+    std::snprintf(line, sizeof(line), "preset %d/6: %s      [1-6 switch, 0 custom]",
+                  app.params.preset, preset_name(static_cast<Preset>(app.params.preset - 1)));
+  } else {
+    std::snprintf(line, sizeof(line), "custom scene   mode %d   sphere r %.2f   box %.2f   blend k %.3f",
+                  app.params.mode, r, bh, k);
+  }
   TextOutA(dc, 10, 8, line, static_cast<int>(std::strlen(line)));
-  std::snprintf(line, sizeof(line), "%.1f ms/frame (software, 512x384, %s)",
-                app.last_frame_ms, app.stats.field_evaluations ? "threaded" : "single");
+  std::snprintf(line, sizeof(line), "%.1f ms/frame  (software, 512x384, 6 threads)",
+                app.last_frame_ms);
   TextOutA(dc, 10, 26, line, static_cast<int>(std::strlen(line)));
 
   if (!app.last_action.empty() && now_seconds() - app.action_time < 4.0) {
@@ -105,7 +115,7 @@ void draw_hud(HDC dc, const AppState& app) {
     SetTextColor(dc, RGB(200, 210, 225));
     const char* help[] = {
         "drag: orbit    wheel: zoom",
-        "M mode   A/a sphere   B/b box   K/k blend",
+        "1-6: six models   0: custom   M mode   A/a sphere   B/b box   K/k blend",
         "E export OBJ+STL   S save   O reload   H hide   Esc quit",
     };
     int y = 300;
@@ -115,6 +125,28 @@ void draw_hud(HDC dc, const AppState& app) {
 
 void on_key(AppState& app, WPARAM key) {
   SceneParams& p = app.params;
+  // 1..6 select the showcase presets, 0 returns to the sculptable parametric scene.
+  if (key >= '1' && key <= '6') {
+    p.preset = static_cast<int>(key - '0');
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "preset %d/6: %s", p.preset,
+                  preset_name(static_cast<Preset>(p.preset - 1)));
+    set_action(app, buf);
+    app.dirty = true;
+    return;
+  }
+  if (key == '0') {
+    p.preset = 0;
+    set_action(app, "custom scene (parametric)");
+    app.dirty = true;
+    return;
+  }
+  // Any parameter key while a preset is active switches to the custom scene first.
+  if (p.preset != 0 && (key == 'A' || key == 'a' || key == 'B' || key == 'b' || key == 'K' ||
+                        key == 'k' || key == 'M')) {
+    p.preset = 0;
+    set_action(app, "switched to custom scene");
+  }
   switch (key) {
     case 'M': p.mode = (p.mode + 1) % 4; set_action(app, "mode changed"); break;
     case 'A': p.sphere_radius = (std::max)(0.05f, p.sphere_radius - 0.02f); set_action(app, "sphere -"); break;

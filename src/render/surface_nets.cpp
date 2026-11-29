@@ -153,17 +153,24 @@ MeshStats analyse(const Mesh& mesh) {
   }
   stats.volume = static_cast<float>(vol);
 
-  // Connected components over vertices.
+  // Connected components over vertices that actually belong to a triangle.
+  // (surface nets also emits vertices in cells that never contribute a quad; counting those
+  //  inflated the component count enormously -- caught by the six-preset check.)
   std::vector<int> parent(mesh.positions.size());
   std::iota(parent.begin(), parent.end(), 0);
   std::function<int(int)> find = [&](int x) { return parent[x] == x ? x : parent[x] = find(parent[x]); };
+  std::vector<char> used(mesh.positions.size(), 0);
   for (const auto& t : mesh.triangles) {
+    used[t[0]] = used[t[1]] = used[t[2]] = 1;
     parent[find(t[0])] = find(t[1]);
     parent[find(t[1])] = find(t[2]);
   }
+  std::vector<char> root_seen(mesh.positions.size(), 0);
   int comps = 0;
   for (std::size_t i = 0; i < parent.size(); ++i) {
-    if (find(static_cast<int>(i)) == static_cast<int>(i)) ++comps;
+    if (!used[i]) continue;
+    const int r = find(static_cast<int>(i));
+    if (!root_seen[r]) { root_seen[r] = 1; ++comps; }
   }
   stats.components = comps;
   return stats;

@@ -96,6 +96,34 @@ int main() {
     nearly(length(sphere.grad(p) - fd), 0.0f, 1e-3f, "sphere gradient matches finite differences");
   }
 
+  // ---- translation wrapper
+  {
+    const auto shifted = std::make_shared<Translate>(std::make_shared<Sphere>(0.5f), Vec3(1.0f, 0.0f, 0.0f));
+    nearly(shifted->eval(Vec3(1.0f, 0.0f, 0.0f)), -0.5f, 1e-6f, "translated sphere centre");
+    nearly(shifted->eval(Vec3(1.0f, 0.5f, 0.0f)), 0.0f, 1e-6f, "translated sphere surface");
+    nearly(shifted->eval(Vec3(0.0f, 0.0f, 0.0f)), 0.5f, 1e-6f, "translated sphere old centre");
+    nearly(shifted->lipschitz(), 1.0f, 1e-6f, "translation keeps K");
+    check(shifted->aabb().lo.x > 0.4f, "translated aabb shifted");
+  }
+
+  // ---- six showcase presets: all buildable, watertight, single component
+  {
+    for (int i = 0; i < static_cast<int>(Preset::kCount); ++i) {
+      SceneParams p;
+      p.preset = i + 1;
+      const auto s = build_scene(p);
+      check(s != nullptr, "preset builds");
+      const Mesh m = surface_nets(*s, scene_bounds(p), 96);
+      const MeshStats ms = analyse(m);
+      const bool hollow = (i == static_cast<int>(Preset::kThinShell));  // i is the 0-based preset index
+      check(m.triangle_count() > 50, "preset has triangles");
+      check(ms.closed, "preset mesh watertight");
+      check(hollow ? (ms.components >= 1 && ms.components <= 2) : (ms.components == 1),
+            "preset component count as expected");
+      check(ms.volume > 0.0f, "preset outward orientation");
+    }
+  }
+
   // ---- json
   {
     const auto scene = std::make_shared<SmoothUnion>(

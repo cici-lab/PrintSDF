@@ -6,8 +6,24 @@
 
 namespace printsdf {
 
-// The editable state of the demo scene: what the viewer's sliders/keys drive.
+// Six showcase models the viewer can switch between with keys 1..6.
+enum class Preset {
+  kSphere = 0,
+  kBox,
+  kDumbbell,
+  kCup,
+  kThinShell,
+  kBridge,
+  kCount
+};
+
+const char* preset_name(Preset preset);
+NodePtr build_preset(Preset preset);
+Aabb preset_bounds(Preset preset);
+
+// The editable state of the interactive scene: what the viewer's keys drive.
 struct SceneParams {
+  int preset = 0;          // 0 = parametric (sculptable) scene, 1..6 = Preset + 1
   int mode = 1;            // 0 union, 1 smooth union, 2 subtraction, 3 sphere only
   float sphere_radius = 0.52f;
   float box_half = 0.70f;
