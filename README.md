@@ -21,6 +21,7 @@ checked instead of assumed.
 | Primitives: sphere, box, plane (analytic distance and gradient) | done |
 | CSG: union, intersection, subtraction, smooth union | done |
 | **Interactive viewer** (Win32 window, threaded software sphere tracer) | **done** - see `docs/viewer-shot.png` |
+| **Sculpting**: add/carve brush strokes (F/G, right-click), brush size, undo, clear | **done** |
 | **Sculpt loop**: orbit/zoom + keys drive radius, box size, blend width, CSG mode | **done** |
 | **Six showcase models** (keys 1-6, all rotatable / savable / exportable) | **done** - see `docs/presets-grid.png` |
 | **Save / load** (`scene.json`, including which preset is active) | **done** |
@@ -30,6 +31,9 @@ checked instead of assumed.
 | Marching Cubes exporter (M4) | W2 - surface nets is the W1 stand-in |
 
 ![interactive viewer](docs/viewer-shot.png)
+
+Sculpting (add / carve strokes): see `docs/w2-sculpt.md`.
+![sculpting](docs/sculpt-after.png)
 
 ## Build
 
@@ -73,6 +77,13 @@ cmake --build build
 | `0` | back to the sculptable custom scene |
 | drag left mouse | orbit |
 | wheel | zoom |
+| `F` | add a blob at the screen centre ("sculpt") |
+| `G` | carve a dent at the screen centre |
+| right click / Shift + right click | add / carve at the cursor position |
+| `[` / `]` | brush radius -/+ |
+| `Z` / `X` | undo last stroke / clear all strokes |
+| arrow keys | orbit (so the centre brush can be aimed) |
+| PageUp / PageDown | zoom out / in |
 | `M` | cycle CSG mode (union / smooth union / subtract / sphere only) |
 | `A` / `a` | sphere radius -/+ |
 | `B` / `b` | box size -/+ |

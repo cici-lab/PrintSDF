@@ -37,6 +37,13 @@ void render_cpu_threaded(const SdfNode& node, const Camera& camera, const Render
 
 bool write_ppm(const std::string& path, int width, int height, const unsigned char* rgb);
 
+// Ray through a pixel (origin in the top-left corner, x to the right, y downwards).
+Vec3 camera_ray(const Camera& camera, int width, int height, float px, float py);
+
+// Sphere-trace a single ray; returns true and sets *t_hit and *normal on a hit.
+bool raycast(const SdfNode& node, const Vec3& origin, const Vec3& dir, float max_distance,
+             float* t_hit, Vec3* normal);
+
 // Orbit camera helper used by the viewer.
 Camera orbit_camera(float yaw_radians, float pitch_radians, float distance);
 

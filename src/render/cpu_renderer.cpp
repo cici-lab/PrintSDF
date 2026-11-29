@@ -108,6 +108,28 @@ bool write_ppm(const std::string& path, int width, int height, const unsigned ch
   return static_cast<bool>(out);
 }
 
+Vec3 camera_ray(const Camera& camera, int width, int height, float px, float py) {
+  const Vec3 forward = normalize(camera.target - camera.eye);
+  const Vec3 right = normalize(cross(forward, camera.up));
+  const Vec3 up = cross(right, forward);
+  const float aspect = static_cast<float>(width) / static_cast<float>(height);
+  const float half_height = std::tan(0.5f * camera.fov_degrees * 3.14159265358979f / 180.0f);
+  const float u = (2.0f * px / width - 1.0f) * aspect * half_height;
+  const float v = (1.0f - 2.0f * py / height) * half_height;
+  return normalize(forward + right * u + up * v);
+}
+
+bool raycast(const SdfNode& node, const Vec3& origin, const Vec3& dir, float max_distance,
+             float* t_hit, Vec3* normal) {
+  RenderSettings rs;
+  rs.max_distance = max_distance;
+  float t = 0.0f;
+  if (!trace(node, origin, dir, rs, &t, nullptr)) return false;
+  if (t_hit) *t_hit = t;
+  if (normal) *normal = node.normal(origin + dir * t);
+  return true;
+}
+
 Camera orbit_camera(float yaw, float pitch, float distance) {
   Camera cam;
   cam.eye = Vec3(distance * std::cos(pitch) * std::cos(yaw), distance * std::sin(pitch),

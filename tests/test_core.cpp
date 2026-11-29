@@ -124,6 +124,40 @@ int main() {
     }
   }
 
+  // ---- sculpting strokes
+  {
+    SceneParams base;
+    base.preset = 1;
+    const float base_volume = analyse(surface_nets(*build_scene(base), scene_bounds(base), 64)).volume;
+
+    SceneParams added = base;
+    added.strokes.push_back({0, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
+    const MeshStats add_stats = analyse(surface_nets(*build_scene(added), scene_bounds(added), 64));
+    check(add_stats.volume > base_volume + 0.01f, "add stroke increases volume");
+    check(add_stats.closed, "add stroke watertight");
+    check(added.add_count() == 1 && added.carve_count() == 0, "stroke counters");
+
+    SceneParams carved = base;
+    carved.strokes.push_back({1, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
+    const MeshStats carve_stats = analyse(surface_nets(*build_scene(carved), scene_bounds(carved), 64));
+    check(carve_stats.volume < base_volume - 0.01f, "carve stroke removes volume");
+    check(carve_stats.closed, "carve stroke watertight");
+    check(carved.add_count() == 0 && carved.carve_count() == 1, "carve counter");
+
+    // bounds must grow to contain strokes placed outside the base
+    const Aabb b = scene_bounds(added);
+    check(b.hi.x >= 0.85f - 1e-3f, "scene bounds grow to contain strokes");
+
+    SceneParams doc = carved;
+    doc.strokes.push_back({0, Vec3(-0.5f, 0.3f, 0.2f), 0.18f, 0.05f});
+    SceneParams reloaded;
+    check(scene_from_json(scene_to_json(doc), &reloaded), "scene with strokes parses");
+    check(reloaded.strokes.size() == 2, "stroke count round trips");
+    nearly(reloaded.strokes[0].center.x, doc.strokes[0].center.x, 1e-4f, "stroke centre round trips");
+    check(reloaded.strokes[1].kind == 0, "stroke kind round trips");
+    check(scene_from_json("{ \"strokes\": [] }", &reloaded) == false, "rejects file without mode/preset");
+  }
+
   // ---- json
   {
     const auto scene = std::make_shared<SmoothUnion>(

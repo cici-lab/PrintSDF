@@ -56,7 +56,8 @@ void usage() {
       "  printsdf_cli save <file.json> [preset]       save the editable scene\n"
       "  printsdf_cli load <file.json>                print the scene that was loaded\n"
       "  printsdf_cli export <out.obj|out.stl> [res] [preset]   mesh export + topology report\n"
-      "  printsdf_cli selftest                        full round trip + six-model gallery check\n"
+      "  printsdf_cli sculpt-demo [out.obj] [res]     apply deterministic strokes and export\n"
+      "  printsdf_cli selftest                        round trip + six-model gallery + sculpting\n"
       "presets: 1 sphere | 2 box | 3 dumbbell | 4 cup | 5 thin shell | 6 bridge\n");
 }
 
@@ -98,6 +99,24 @@ int do_export(const std::string& path, int resolution, int preset) {
   std::printf("  components   : %d\n  volume       : %.6f\n  closed       : %s\n", r.components,
               r.volume, r.closed ? "yes" : "NO");
   return (r.ok && r.closed && r.components == 1 && r.volume > 0.0f) ? 0 : 1;
+}
+
+int do_sculpt_demo(const std::string& path, int resolution) {
+  SceneParams p;
+  p.preset = 1;  // start from the sphere
+  p.strokes.push_back({0, Vec3(0.55f, 0.35f, 0.0f), 0.20f, 0.06f});   // add a blob (arm)
+  p.strokes.push_back({0, Vec3(0.75f, 0.55f, 0.0f), 0.14f, 0.06f});   // add a smaller blob (hand)
+  p.strokes.push_back({1, Vec3(0.0f, 0.60f, 0.0f), 0.22f, 0.06f});    // carve a dent on top
+  const auto scene = build_scene(p);
+  const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+  const MeshStats stats = analyse(mesh);
+  const bool ok = write_obj(path, mesh);
+  std::printf("sculpt-demo -> %s\n", path.c_str());
+  std::printf("  strokes      : %zu add, %zu carve\n", p.add_count(), p.carve_count());
+  std::printf("  triangles    : %zu\n  components   : %d\n  volume       : %.6f\n",
+              mesh.triangle_count(), stats.components, stats.volume);
+  std::printf("  closed       : %s\n", stats.closed ? "yes" : "NO");
+  return (ok && stats.closed && stats.components == 1) ? 0 : 1;
 }
 
 int do_selftest() {
@@ -150,6 +169,38 @@ int do_selftest() {
     expect(hollow ? (r.components == 1 || r.components == 2) : (r.components == 1),
            hollow ? "1-2 components (hollow shell)" : "single component");
     expect(r.volume > 0.0f, "outward orientation");
+  }
+
+  std::printf("selftest: sculpting strokes\n");
+  {
+    SceneParams base;
+    base.preset = 1;  // sphere, volume ~0.905
+    const Mesh base_mesh = surface_nets(*build_scene(base), scene_bounds(base), 96);
+    const float base_volume = analyse(base_mesh).volume;
+
+    SceneParams added = base;
+    added.strokes.push_back({0, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
+    const Mesh add_mesh = surface_nets(*build_scene(added), scene_bounds(added), 96);
+    const MeshStats add_stats = analyse(add_mesh);
+    expect(add_stats.volume > base_volume + 0.01f, "add stroke increases volume");
+    expect(add_stats.closed, "add stroke stays watertight");
+    expect(add_stats.components == 1, "add stroke stays one component");
+
+    SceneParams carved = base;
+    carved.strokes.push_back({1, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
+    const Mesh carve_mesh = surface_nets(*build_scene(carved), scene_bounds(carved), 96);
+    const MeshStats carve_stats = analyse(carve_mesh);
+    expect(carve_stats.volume < base_volume - 0.01f, "carve stroke removes volume");
+    expect(carve_stats.closed, "carve stroke stays watertight");
+
+    SceneParams doc = carved;
+    doc.strokes.push_back({0, Vec3(-0.5f, 0.3f, 0.2f), 0.18f, 0.05f});
+    SceneParams reloaded;
+    expect(scene_from_json(scene_to_json(doc), &reloaded), "scene with strokes parses");
+    expect(reloaded.strokes.size() == doc.strokes.size(), "stroke count round trips");
+    expect(std::fabs(reloaded.strokes[0].center.x - doc.strokes[0].center.x) < 1e-4f,
+           "stroke centre round trips");
+    expect(reloaded.strokes[1].kind == 0, "stroke kind round trips");
   }
 
   std::printf("selftest: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
@@ -213,6 +264,12 @@ int main(int argc, char** argv) {
     const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 64;
     const int preset = args.size() > 3 ? std::atoi(args[3].c_str()) : 0;
     return do_export(args[1], res, preset);
+  }
+
+  if (args[0] == "sculpt-demo") {
+    const std::string path = args.size() > 1 ? args[1] : "sculpt_demo.obj";
+    const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
+    return do_sculpt_demo(path, res);
   }
 
   if (args[0] == "selftest") return do_selftest();

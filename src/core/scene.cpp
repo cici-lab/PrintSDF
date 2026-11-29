@@ -1,11 +1,11 @@
 #include "printsdf/scene.h"
 
-#include <cctype>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
-#include <vector>
 
+#include "printsdf/json_value.h"
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
 
@@ -36,26 +36,22 @@ NodePtr build_preset(Preset preset) {
       return std::make_shared<Union>(std::vector<NodePtr>{left, bar, right});
     }
     case Preset::kCup: {
-      // A smooth subtraction rounds the rim; a hard subtraction leaves a razor edge that
-      // surface nets turns into non-manifold edges (caught by the six-preset check).
       auto outer = std::make_shared<Sphere>(0.55f);
       auto inner = std::make_shared<Translate>(std::make_shared<Sphere>(0.42f), Vec3(0, 0.18f, 0));
       return std::make_shared<SmoothSubtraction>(outer, inner, 0.10f);
     }
     case Preset::kThinShell: {
-      // A 0.05 shell, cut in half so the wall is visible in the viewport (and so the
-      // thickness feedback has something obvious to point at).
       auto outer = std::make_shared<Sphere>(0.60f);
       auto inner = std::make_shared<Sphere>(0.55f);
       auto shell = std::make_shared<Subtraction>(outer, inner);
-      auto cutter = std::make_shared<Plane>(Vec3(0.0f, -1.0f, 0.0f), 0.0f);  // removes y > 0
+      auto cutter = std::make_shared<Plane>(Vec3(0.0f, -1.0f, 0.0f), 0.0f);
       return std::make_shared<Subtraction>(shell, cutter);
     }
     case Preset::kBridge: {
-      auto pillar_l = std::make_shared<Translate>(std::make_shared<Box>(Vec3(0.09f, 0.20f, 0.09f)), Vec3(-0.42f, 0.20f, 0));
-      auto pillar_r = std::make_shared<Translate>(std::make_shared<Box>(Vec3(0.09f, 0.20f, 0.09f)), Vec3(0.42f, 0.20f, 0));
+      auto pl = std::make_shared<Translate>(std::make_shared<Box>(Vec3(0.09f, 0.20f, 0.09f)), Vec3(-0.42f, 0.20f, 0));
+      auto pr = std::make_shared<Translate>(std::make_shared<Box>(Vec3(0.09f, 0.20f, 0.09f)), Vec3(0.42f, 0.20f, 0));
       auto deck = std::make_shared<Translate>(std::make_shared<Box>(Vec3(0.55f, 0.06f, 0.30f)), Vec3(0, 0.44f, 0));
-      return std::make_shared<Union>(std::vector<NodePtr>{pillar_l, pillar_r, deck});
+      return std::make_shared<Union>(std::vector<NodePtr>{pl, pr, deck});
     }
     default:
       return std::make_shared<Sphere>(0.6f);
@@ -74,23 +70,28 @@ Aabb preset_bounds(Preset preset) {
   }
 }
 
-namespace {
-std::string find_number(const std::string& text, const std::string& key) {
-  const std::size_t k = text.find("\"" + key + "\"");
-  if (k == std::string::npos) return {};
-  const std::size_t colon = text.find(':', k);
-  if (colon == std::string::npos) return {};
-  std::size_t begin = colon + 1;
-  while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t')) ++begin;
-  std::size_t end = begin;
-  while (end < text.size() && (std::isdigit(static_cast<unsigned char>(text[end])) ||
-                               text[end] == '-' || text[end] == '+' || text[end] == '.'))
-    ++end;
-  return text.substr(begin, end - begin);
+std::size_t SceneParams::add_count() const {
+  return static_cast<std::size_t>(std::count_if(strokes.begin(), strokes.end(),
+                                                [](const Stroke& s) { return s.kind == 0; }));
 }
+
+std::size_t SceneParams::carve_count() const {
+  return static_cast<std::size_t>(std::count_if(strokes.begin(), strokes.end(),
+                                                [](const Stroke& s) { return s.kind != 0; }));
+}
+
+namespace {
+
+Vec3 read_vec3(const JValue* v, const Vec3& fallback) {
+  if (!v || v->type != JValue::Type::kArray || v->array.size() != 3) return fallback;
+  return Vec3(static_cast<float>(v->array[0].number_or(0.0)),
+              static_cast<float>(v->array[1].number_or(0.0)),
+              static_cast<float>(v->array[2].number_or(0.0)));
+}
+
 }  // namespace
 
-NodePtr build_scene(const SceneParams& p) {
+NodePtr build_base(const SceneParams& p) {
   if (p.preset >= 1 && p.preset <= static_cast<int>(Preset::kCount)) {
     return build_preset(static_cast<Preset>(p.preset - 1));
   }
@@ -105,45 +106,86 @@ NodePtr build_scene(const SceneParams& p) {
   }
 }
 
-Aabb scene_bounds(const SceneParams& p) {
-  if (p.preset >= 1 && p.preset <= static_cast<int>(Preset::kCount)) {
-    return preset_bounds(static_cast<Preset>(p.preset - 1));
+NodePtr build_scene(const SceneParams& p) {
+  NodePtr node = build_base(p);
+  for (const Stroke& s : p.strokes) {
+    auto ball = std::make_shared<Translate>(std::make_shared<Sphere>(s.radius), s.center);
+    const float k = s.blend > 0.0005f ? s.blend : 0.0005f;
+    if (s.kind == 0) {
+      node = std::make_shared<SmoothUnion>(node, ball, k);
+    } else {
+      node = std::make_shared<SmoothSubtraction>(node, ball, k);
+    }
   }
-  const float r = std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f;
-  const float h = std::max(p.sphere_radius, p.box_height) + p.blend_k + 0.05f;
-  return {Vec3(-r, -h, -r), Vec3(r, h, r)};
+  return node;
+}
+
+Aabb scene_bounds(const SceneParams& p) {
+  Aabb box = (p.preset >= 1 && p.preset <= static_cast<int>(Preset::kCount))
+                 ? preset_bounds(static_cast<Preset>(p.preset - 1))
+                 : Aabb(Vec3(-(std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f),
+                             -(std::max(p.sphere_radius, p.box_height) + p.blend_k + 0.05f),
+                             -(std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f)),
+                         Vec3(std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f,
+                              std::max(p.sphere_radius, p.box_height) + p.blend_k + 0.05f,
+                              std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f));
+  for (const Stroke& s : p.strokes) {
+    const float r = s.radius + s.blend;
+    box.expand(Aabb(Vec3(s.center.x - r, s.center.y - r, s.center.z - r),
+                    Vec3(s.center.x + r, s.center.y + r, s.center.z + r)));
+  }
+  return box.expanded(0.02f);
 }
 
 std::string scene_to_json(const SceneParams& p) {
   std::ostringstream os;
-  os << "{\n  \"version\": 1,\n  \"name\": \"interactive scene\",\n"
+  os << "{\n  \"version\": 2,\n  \"name\": \"interactive scene\",\n"
      << "  \"preset\": " << p.preset << ",\n"
-     << "  \"preset_name\": \"" << (p.preset >= 1 ? preset_name(static_cast<Preset>(p.preset - 1)) : "custom") << "\",\n"
+     << "  \"preset_name\": \""
+     << (p.preset >= 1 ? preset_name(static_cast<Preset>(p.preset - 1)) : "custom") << "\",\n"
      << "  \"mode\": " << p.mode << ",\n"
      << "  \"sphere_radius\": " << p.sphere_radius << ",\n"
      << "  \"box_half\": " << p.box_half << ",\n"
      << "  \"box_height\": " << p.box_height << ",\n"
      << "  \"blend_k\": " << p.blend_k << ",\n"
-     << "  \"twist\": " << p.twist << "\n}\n";
+     << "  \"strokes\": [\n";
+  for (std::size_t i = 0; i < p.strokes.size(); ++i) {
+    const Stroke& s = p.strokes[i];
+    os << "    {\"kind\": " << s.kind << ", \"center\": [" << s.center.x << ", " << s.center.y << ", "
+       << s.center.z << "], \"radius\": " << s.radius << ", \"blend\": " << s.blend << "}"
+       << (i + 1 < p.strokes.size() ? "," : "") << "\n";
+  }
+  os << "  ]\n}\n";
   return os.str();
 }
 
 bool scene_from_json(const std::string& text, SceneParams* p) {
   if (!p) return false;
-  const std::string mode = find_number(text, "mode");
-  if (mode.empty()) return false;  // not our format
-  p->mode = std::atoi(mode.c_str());
-  auto read = [&](const char* key, float fallback) {
-    const std::string v = find_number(text, key);
-    return v.empty() ? fallback : static_cast<float>(std::atof(v.c_str()));
-  };
-  const std::string preset = find_number(text, "preset");
-  p->preset = preset.empty() ? 0 : std::atoi(preset.c_str());
-  p->sphere_radius = read("sphere_radius", p->sphere_radius);
-  p->box_half = read("box_half", p->box_half);
-  p->box_height = read("box_height", p->box_height);
-  p->blend_k = read("blend_k", p->blend_k);
-  p->twist = read("twist", p->twist);
+  bool ok = false;
+  const JValue root = parse_json(text, &ok);
+  if (!ok || root.type != JValue::Type::kObject) return false;
+  if (!root.find("mode") && !root.find("preset")) return false;  // not our schema
+
+  p->preset = static_cast<int>(root.find("preset") ? root.find("preset")->number_or(0) : 0);
+  p->mode = static_cast<int>(root.find("mode") ? root.find("mode")->number_or(1) : 1);
+  p->sphere_radius = static_cast<float>(root.find("sphere_radius") ? root.find("sphere_radius")->number_or(p->sphere_radius) : p->sphere_radius);
+  p->box_half = static_cast<float>(root.find("box_half") ? root.find("box_half")->number_or(p->box_half) : p->box_half);
+  p->box_height = static_cast<float>(root.find("box_height") ? root.find("box_height")->number_or(p->box_height) : p->box_height);
+  p->blend_k = static_cast<float>(root.find("blend_k") ? root.find("blend_k")->number_or(p->blend_k) : p->blend_k);
+
+  p->strokes.clear();
+  const JValue* strokes = root.find("strokes");
+  if (strokes && strokes->type == JValue::Type::kArray) {
+    for (const JValue& item : strokes->array) {
+      if (item.type != JValue::Type::kObject) continue;
+      Stroke s;
+      s.kind = static_cast<int>(item.find("kind") ? item.find("kind")->number_or(0) : 0);
+      s.center = read_vec3(item.find("center"), Vec3(0, 0, 0));
+      s.radius = static_cast<float>(item.find("radius") ? item.find("radius")->number_or(0.12) : 0.12);
+      s.blend = static_cast<float>(item.find("blend") ? item.find("blend")->number_or(0.05) : 0.05);
+      p->strokes.push_back(s);
+    }
+  }
   return true;
 }
 
