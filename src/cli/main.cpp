@@ -199,6 +199,64 @@ int do_stroke_sim(const std::string& path, int resolution) {
   return pass ? 0 : 1;
 }
 
+// Renders the four steps of the sculpting tutorial: sphere -> +stroke 1 -> +stroke 2 -> +carve.
+int do_stages(const std::string& prefix, int w, int h) {
+  auto arc_stroke = [](const Vec3& axis_a, const Vec3& axis_b, float sphere_r, float t0, float t1,
+                       int n, float brush_r, int kind, float blend) {
+    Stroke s;
+    s.kind = kind;
+    s.radius = brush_r;
+    s.blend = blend;
+    for (int i = 0; i < n; ++i) {
+      const float t = t0 + (t1 - t0) * static_cast<float>(i) / static_cast<float>(n - 1);
+      const Vec3 nrm = normalize(axis_a * std::cos(t) + axis_b * std::sin(t));
+      const float offset = (kind == 0 ? -0.30f : 0.35f) * brush_r;
+      s.path.push_back(nrm * sphere_r + nrm * offset);
+    }
+    return s;
+  };
+
+  const float R = 0.60f;
+  SceneParams s1;
+  s1.preset = 1;  // sphere
+
+  SceneParams s2 = s1;
+  s2.strokes.push_back(arc_stroke(Vec3(0, 1, 0), Vec3(1, 0, 0), R, -0.15f, 1.15f, 9, 0.13f, 0, 0.05f));
+
+  SceneParams s3 = s2;
+  s3.strokes.push_back(arc_stroke(Vec3(0, 1, 0), Vec3(0, 0, 1), R, -0.10f, 0.95f, 9, 0.10f, 0, 0.05f));
+
+  // a bigger, clearly visible dent carved on the front face
+  SceneParams s4 = s3;
+  s4.strokes.push_back(arc_stroke(Vec3(1, 0, 0), Vec3(0, 0, 1), R, -0.55f, 0.35f, 8, 0.19f, 1, 0.05f));
+
+  const SceneParams* stages[4] = {&s1, &s2, &s3, &s4};
+  const char* names[4] = {"step1_sphere", "step2_one_build_stroke", "step3_second_stroke",
+                          "step4_carve_stroke"};
+  RenderSettings rs;
+  rs.width = w;
+  rs.height = h;
+  std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * w * h);
+  for (int i = 0; i < 4; ++i) {
+    const auto scene = build_scene(*stages[i]);
+    RenderStats stats;
+    render_cpu_threaded(*scene, Camera{}, rs, rgb.data(), &stats, 6);
+    const std::string file = prefix + names[i] + ".ppm";
+    if (!write_ppm(file, w, h, rgb.data())) {
+      std::fprintf(stderr, "cannot write %s\n", file.c_str());
+      return 1;
+    }
+    const Mesh mesh = surface_nets(*scene, scene_bounds(*stages[i]), 64);
+    const MeshStats ms = analyse(mesh);
+    std::printf("%-26s strokes=%zu (add %zu / carve %zu, %zu segments)  tris=%zu  volume=%.4f  closed=%s\n",
+                names[i], stages[i]->strokes.size(), stages[i]->add_count(),
+                stages[i]->carve_count(), stages[i]->segment_count(), mesh.triangle_count(),
+                ms.volume, ms.closed ? "yes" : "NO");
+  }
+  std::printf("wrote 4 stage images as %s*.ppm (%dx%d)\n", prefix.c_str(), w, h);
+  return 0;
+}
+
 int do_selftest() {
   int failures = 0;
   auto expect = [&](bool cond, const char* what) {
@@ -409,6 +467,13 @@ int main(int argc, char** argv) {
     const std::string path = args.size() > 1 ? args[1] : "stroke_sim.obj";
     const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
     return do_stroke_sim(path, res);
+  }
+
+  if (args[0] == "stages") {
+    const std::string prefix = args.size() > 1 ? args[1] : "stage_";
+    const int w = args.size() > 3 ? std::atoi(args[2].c_str()) : 480;
+    const int h = args.size() > 3 ? std::atoi(args[3].c_str()) : 360;
+    return do_stages(prefix, w, h);
   }
 
   if (args[0] == "selftest") return do_selftest();
