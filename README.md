@@ -1,4 +1,4 @@
-﻿# PrintSDF
+# PrintSDF
 
 **A manufacturability-aware SDF modeling tool with in-domain defect detection and repair.**
 
@@ -64,13 +64,8 @@ cmake -B build -DPRINTSDF_BUILD_VIEWER=ON
 
 ## Run
 
-Build the viewer (no external dependencies on Windows):
-
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRINTSDF_BUILD_VIEWER=ON
-cmake --build build
-./build/printsdf_viewer
-```
+The quick start below builds the viewer and walks through using it. If it is already built, just
+run `./build/printsdf_viewer` (Windows: `.\build\printsdf_viewer.exe`).
 
 ### Quick start: how to use this SDF tool (5 minutes)
 
