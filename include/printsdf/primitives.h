@@ -39,12 +39,27 @@ class Plane : public SdfNode {
   float eval(const Vec3& p) const override { return dot(p, n_) + offset_; }
   Vec3 grad(const Vec3&) const override { return n_; }
   float lipschitz() const override { return 1.0f; }
-  Aabb aabb() const override;  // infinite plane -> very large box
+  Aabb aabb() const override;
   void write_json(std::ostream& os) const override;
 
  private:
   Vec3 n_;
   float offset_;
+};
+
+// Capsule (thick line segment): the primitive behind a continuous sculpting stroke.
+class Capsule : public SdfNode {
+ public:
+  Capsule(const Vec3& a, const Vec3& b, float radius) : a_(a), b_(b), radius_(radius) {}
+  float eval(const Vec3& p) const override;
+  Vec3 grad(const Vec3& p) const override;
+  float lipschitz() const override { return 1.0f; }
+  Aabb aabb() const override;
+  void write_json(std::ostream& os) const override;
+
+ private:
+  Vec3 a_, b_;
+  float radius_;
 };
 
 }  // namespace printsdf

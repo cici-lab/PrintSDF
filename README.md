@@ -21,7 +21,7 @@ checked instead of assumed.
 | Primitives: sphere, box, plane (analytic distance and gradient) | done |
 | CSG: union, intersection, subtraction, smooth union | done |
 | **Interactive viewer** (Win32 window, threaded software sphere tracer) | **done** - see `docs/viewer-shot.png` |
-| **Sculpting**: add/carve brush strokes (F/G, right-click), brush size, undo, clear | **done** |
+| **Sculpting P1**: continuous drag strokes (capsule chains), brush cursor, Ctrl-invert, undo/redo | **done** |
 | **Sculpt loop**: orbit/zoom + keys drive radius, box size, blend width, CSG mode | **done** |
 | **Six showcase models** (keys 1-6, all rotatable / savable / exportable) | **done** - see `docs/presets-grid.png` |
 | **Save / load** (`scene.json`, including which preset is active) | **done** |
@@ -71,27 +71,24 @@ cmake --build build
 
 **Viewer controls**
 
+Two modes: **ORBIT** (default) and **SCULPT** (`Tab`, or hold `Space`).
+
 | Input | Action |
 |---|---|
-| `1` … `6` | switch between the six showcase models (sphere, box, dumbbell, cup, thin shell, bridge) |
-| `0` | back to the sculptable custom scene |
-| drag left mouse | orbit |
-| wheel | zoom |
-| `F` | add a blob at the screen centre ("sculpt") |
-| `G` | carve a dent at the screen centre |
-| right click / Shift + right click | add / carve at the cursor position |
+| `Tab` / hold `Space` | toggle / temporarily enter SCULPT |
+| **left drag** | SCULPT: paint a continuous stroke (ORBIT: rotate) |
+| **right / middle drag** | orbit, in either mode (so you can turn while sculpting) |
+| `1` / `2` | SCULPT: Build brush / Carve brush (ORBIT: preset `1`) |
+| `Ctrl` (held) | invert the brush while painting |
 | `[` / `]` | brush radius -/+ |
-| `Z` / `X` | undo last stroke / clear all strokes |
-| arrow keys | orbit (so the centre brush can be aimed) |
-| PageUp / PageDown | zoom out / in |
-| `M` | cycle CSG mode (union / smooth union / subtract / sphere only) |
-| `A` / `a` | sphere radius -/+ |
-| `B` / `b` | box size -/+ |
-| `K` / `k` | blend width -/+ |
-| `E` | export `out.obj` + `out.stl` (96³) and report topology |
-| `S` / `O` | save / reload `scene.json` |
-| `H` | toggle help overlay |
-| `Esc` | quit |
+| `,` / `.` | stroke strength (blend width) -/+ |
+| `Z` / `Ctrl+Y` | undo / redo (one drag = one undo step) |
+| `X` | clear all strokes |
+| `1`..`6` (ORBIT mode) | showcase presets; `0` = custom base |
+| arrow keys | orbit; PageUp/PageDown zoom |
+| `D` | debug stroke (9-point synthetic stroke, used by the test scripts) |
+| `E` / `S` / `O` | export OBJ+STL / save scene.json / reload |
+| `H` / `Esc` | help overlay / quit |
 
 **Command line**
 

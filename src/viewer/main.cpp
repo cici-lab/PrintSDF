@@ -1,11 +1,12 @@
-// Interactive viewer: Win32 window + threaded software sphere tracer + stroke sculpting.
-// Controls
-//   drag left mouse : orbit              wheel : zoom
-//   1..6 : showcase preset               0 : sculptable custom base
-//   F : add a blob at the screen centre  G : carve a dent at the screen centre
-//   right click : add at cursor          Shift + right click : carve at cursor
-//   [ / ] : brush radius -/+             Z : undo last stroke      X : clear strokes
-//   E : export OBJ+STL   S : save   O : reload   H : help   Esc : quit
+// Interactive viewer: Win32 + threaded software sphere tracer + stroke sculpting (P1).
+//
+// Two modes
+//   ORBIT  (default) : left drag rotates, wheel zooms, 1..6 pick a preset, 0 custom base
+//   SCULPT (Tab, or hold Space) : left drag paints a continuous stroke, right/middle drag still orbits
+//
+// Brushes (SCULPT mode): 1 = Build (add), 2 = Carve. Hold Ctrl to invert while painting.
+// Controls: [ ] brush radius, , . strength, Z undo, Ctrl+Y redo, M presets->custom, E export,
+//           S save, O reload, H help, D debug stroke (synthetic stroke, used by the test script)
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include "printsdf/json.h"
 #include "printsdf/mesh.h"
 #include "printsdf/scene.h"
+#include "printsdf/stroke_builder.h"
 #include "render/cpu_renderer.h"
 
 using namespace printsdf;
@@ -27,13 +29,31 @@ namespace {
 constexpr int kRenderWidth = 512;
 constexpr int kRenderHeight = 384;
 
+enum class Tool { kBuild = 0, kCarve = 1 };
+enum class Mode { kOrbit, kSculpt };
+
 struct AppState {
   SceneParams params;
+  Mode mode = Mode::kOrbit;
+  bool space_held = false;
+
   float yaw = 0.9f;
   float pitch = 0.45f;
   float distance = 3.1f;
-  float brush_radius = 0.18f;
-  float brush_blend = 0.06f;
+
+  Tool tool = Tool::kBuild;
+  float brush_radius = 0.14f;
+  float brush_strength = 0.06f;   // blend width
+
+  int mouse_x = kRenderWidth / 2;
+  int mouse_y = kRenderHeight / 2;
+  bool hover_hit = false;
+  bool drawing = false;
+  StrokeBuilder builder;
+
+  std::vector<SceneParams> undo;
+  std::vector<SceneParams> redo;
+
   bool show_help = true;
   bool dirty = true;
   double last_frame_ms = 0.0;
@@ -48,15 +68,39 @@ AppState g_app;
 BITMAPINFO g_bmi{};
 
 double now_seconds() { return static_cast<double>(GetTickCount64()) / 1000.0; }
+bool ctrl_down() { return (GetKeyState(VK_CONTROL) & 0x8000) != 0; }
+bool sculpt_active(const AppState& a) { return a.mode == Mode::kSculpt || a.space_held; }
 
-void set_action(AppState& app, const char* text) {
+void set_action(AppState& app, const std::string& text) {
   app.last_action = text;
   app.action_time = now_seconds();
 }
 
+void set_action(AppState& app, const char* text) { set_action(app, std::string(text)); }
+
+// The scene that should be displayed/exported: committed strokes plus the in-progress preview.
+SceneParams effective_params(const AppState& app) {
+  if (!app.drawing || !app.builder.active()) return app.params;
+  const Stroke& preview = app.builder.stroke();
+  if (preview.path.empty()) return app.params;
+  SceneParams p = app.params;
+  p.strokes.push_back(preview);
+  return p;
+}
+
+NodePtr current_scene(const AppState& app) { return build_scene(effective_params(app)); }
+
+Camera current_camera(const AppState& app) { return orbit_camera(app.yaw, app.pitch, app.distance); }
+
+void push_undo(AppState& app) {
+  app.undo.push_back(app.params);
+  if (app.undo.size() > 64) app.undo.erase(app.undo.begin());
+  app.redo.clear();
+}
+
 void render_frame(AppState& app) {
-  const auto scene = build_scene(app.params);
-  const Camera cam = orbit_camera(app.yaw, app.pitch, app.distance);
+  const auto scene = current_scene(app);
+  const Camera cam = current_camera(app);
   RenderSettings rs;
   rs.width = kRenderWidth;
   rs.height = kRenderHeight;
@@ -74,7 +118,9 @@ void blit(HDC dc, HWND hwnd, AppState& app) {
   RECT rc;
   GetClientRect(hwnd, &rc);
   const int w = rc.right - rc.left, h = rc.bottom - rc.top;
-  std::vector<unsigned char> bgra(static_cast<std::size_t>(kRenderWidth) * kRenderHeight * 4);
+  if (w <= 0 || h <= 0) return;
+  static std::vector<unsigned char> bgra;
+  bgra.resize(static_cast<std::size_t>(kRenderWidth) * kRenderHeight * 4);
   for (int i = 0; i < kRenderWidth * kRenderHeight; ++i) {
     bgra[i * 4 + 0] = app.rgb[i * 3 + 2];
     bgra[i * 4 + 1] = app.rgb[i * 3 + 1];
@@ -86,106 +132,228 @@ void blit(HDC dc, HWND hwnd, AppState& app) {
                 DIB_RGB_COLORS, SRCCOPY);
 }
 
+// Screen-space brush cursor: colour = tool, dashed = the ray misses the surface.
+void draw_cursor(HDC dc, HWND hwnd, const AppState& app) {
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  const int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
+  if (cw <= 0 || ch <= 0) return;
+
+  const double pixels_per_world =
+      (kRenderHeight * 0.5) / (app.distance * std::tan(0.5 * 45.0 * 3.14159265358979 / 180.0));
+  int r = static_cast<int>(app.brush_radius * pixels_per_world * (static_cast<double>(ch) / kRenderHeight));
+  r = (std::max)(4, (std::min)(220, r));
+  const int x = app.mouse_x * cw / kRenderWidth;
+  const int y = app.mouse_y * ch / kRenderHeight;
+
+  COLORREF color = RGB(120, 235, 150);
+  if (app.tool == Tool::kCarve) color = RGB(245, 130, 120);
+  if (!app.hover_hit) color = RGB(150, 160, 175);
+  const int style = app.hover_hit ? PS_SOLID : PS_DOT;
+  HPEN pen = CreatePen(style, 2, color);
+  HGDIOBJ old_pen = SelectObject(dc, pen);
+  HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+  Ellipse(dc, x - r, y - r, x + r, y + r);
+  // small cross in the middle so the exact stamp point is visible
+  MoveToEx(dc, x - 4, y, nullptr);
+  LineTo(dc, x + 4, y);
+  MoveToEx(dc, x, y - 4, nullptr);
+  LineTo(dc, x, y + 4);
+  SelectObject(dc, old_brush);
+  SelectObject(dc, old_pen);
+  DeleteObject(pen);
+}
+
 void draw_hud(HDC dc, const AppState& app) {
   SetBkMode(dc, TRANSPARENT);
-  SetTextColor(dc, RGB(235, 240, 248));
   char line[256];
-  if (app.params.preset >= 1 && app.params.preset <= 6) {
-    std::snprintf(line, sizeof(line), "preset %d/6: %s", app.params.preset,
-                  preset_name(static_cast<Preset>(app.params.preset - 1)));
+
+  SetTextColor(dc, RGB(235, 240, 248));
+  if (sculpt_active(app)) {
+    std::snprintf(line, sizeof(line), "SCULPT   brush %s   r %.2f   strength %.2f",
+                  app.tool == Tool::kBuild ? "Build(1)" : "Carve(2)", app.brush_radius,
+                  app.brush_strength);
   } else {
-    std::snprintf(line, sizeof(line), "custom base  mode %d  sphere r %.2f  box %.2f  blend %.3f",
-                  app.params.mode, app.params.sphere_radius, app.params.box_half,
-                  app.params.blend_k);
+    std::snprintf(line, sizeof(line), "ORBIT    (Tab = sculpt)   preset %d/6: %s", app.params.preset,
+                  app.params.preset >= 1
+                      ? preset_name(static_cast<Preset>(app.params.preset - 1))
+                      : "custom");
   }
   TextOutA(dc, 10, 8, line, static_cast<int>(std::strlen(line)));
 
-  std::snprintf(line, sizeof(line), "%.1f ms/frame  (software 512x384, 6 threads)", app.last_frame_ms);
+  std::snprintf(line, sizeof(line), "%.1f ms/frame   strokes %zu (add %zu / carve %zu)   segments %zu",
+                app.last_frame_ms, app.params.strokes.size(), app.params.add_count(),
+                app.params.carve_count(), app.params.segment_count());
   TextOutA(dc, 10, 26, line, static_cast<int>(std::strlen(line)));
 
-  std::snprintf(line, sizeof(line), "brush r %.2f   strokes: %zu add / %zu carve",
-                app.brush_radius, app.params.add_count(), app.params.carve_count());
-  SetTextColor(dc, RGB(255, 214, 120));
-  TextOutA(dc, 10, 44, line, static_cast<int>(std::strlen(line)));
-
-  if (!app.last_action.empty() && now_seconds() - app.action_time < 4.0) {
+  if (app.drawing) {
+    std::snprintf(line, sizeof(line), "drawing: %zu points   %s",
+                  app.builder.stroke().path.size(), ctrl_down() ? "INVERTED" : "");
+    SetTextColor(dc, RGB(255, 214, 120));
+    TextOutA(dc, 10, 44, line, static_cast<int>(std::strlen(line)));
+  } else if (!app.last_action.empty() && now_seconds() - app.action_time < 4.0) {
     SetTextColor(dc, RGB(140, 235, 170));
-    TextOutA(dc, 10, 62, app.last_action.c_str(), static_cast<int>(app.last_action.size()));
+    TextOutA(dc, 10, 44, app.last_action.c_str(), static_cast<int>(app.last_action.size()));
   }
 
   if (app.show_help) {
     SetTextColor(dc, RGB(200, 210, 225));
     const char* help[] = {
-        "F add blob (screen centre)   G carve   right-click add   Shift+right carve",
-        "1-6 presets   0 custom   arrows orbit   [ ] brush   Z undo   X clear strokes",
-        "drag orbit   wheel zoom   E export   S save   O reload   H hide   Esc quit",
+        "Tab: sculpt mode     LMB drag: paint     RMB/MMB drag: orbit     wheel: zoom",
+        "1 Build   2 Carve   Ctrl invert   [ ] radius   , . strength   Z undo   Ctrl+Y redo",
+        "arrows orbit   PgUp/PgDn zoom   E export   S save   O reload   H hide   Esc quit",
     };
     int y = kRenderHeight - 66;
     for (const char* h : help) { TextOutA(dc, 10, y, h, static_cast<int>(std::strlen(h))); y += 18; }
   }
 }
 
-// Place a stroke where the ray through the given pixel hits the surface.
-void sculpt_at(AppState& app, int px, int py, int kind) {
-  const auto scene = build_scene(app.params);
-  const Camera cam = orbit_camera(app.yaw, app.pitch, app.distance);
+// ---------------------------------------------------------------- sculpting helpers
+bool hit_at(const AppState& app, int px, int py, Vec3* point, Vec3* normal) {
+  const auto scene = current_scene(app);
+  const Camera cam = current_camera(app);
   const Vec3 dir = camera_ray(cam, kRenderWidth, kRenderHeight, static_cast<float>(px),
                               static_cast<float>(py));
   float t = 0.0f;
   Vec3 n(0, 1, 0);
-  const bool hit = raycast(*scene, cam.eye, dir, 20.0f, &t, &n);
-  // No hit: drop the blob at a fixed distance along the ray so brushing into empty space works.
-  const Vec3 point = hit ? cam.eye + dir * t : cam.eye + dir * (app.distance * 0.75f);
-  Stroke s;
-  s.kind = kind;
-  s.radius = app.brush_radius;
-  s.blend = app.brush_blend;
-  // Blobs sit just outside the surface, carves just inside, so the stroke reads as intended.
-  s.center = point + n * (kind == 0 ? 0.35f * s.radius : -0.45f * s.radius);
-  app.params.strokes.push_back(s);
+  if (!raycast(*scene, cam.eye, dir, 20.0f, &t, &n)) return false;
+  if (point) *point = cam.eye + dir * t;
+  if (normal) *normal = n;
+  return true;
+}
+
+void update_hover(AppState& app) {
+  Vec3 p, n;
+  app.hover_hit = hit_at(app, app.mouse_x, app.mouse_y, &p, &n);
+}
+
+void begin_stroke(AppState& app, int px, int py) {
+  Vec3 p, n;
+  if (!hit_at(app, px, py, &p, &n)) return;   // strokes must start on the surface
+  StrokeBuildOptions opts;
+  opts.kind = (app.tool == Tool::kCarve ? 1 : 0);
+  if (ctrl_down()) opts.kind = 1 - opts.kind;
+  opts.radius = app.brush_radius;
+  opts.blend = app.brush_strength;
+  app.builder.begin(p, n, opts);
+  app.drawing = true;
+  app.dirty = true;
+}
+
+void extend_stroke(AppState& app, int px, int py) {
+  if (!app.drawing) return;
+  Vec3 p, n;
+  if (!hit_at(app, px, py, &p, &n)) return;   // dragging off the model pauses the stroke
+  if (app.builder.add(p, n)) app.dirty = true;
+}
+
+void end_stroke(AppState& app) {
+  if (!app.drawing) return;
+  app.drawing = false;
+  const Stroke committed = app.builder.finish();
+  if (committed.path.empty()) return;
+  push_undo(app);
+  app.params.strokes.push_back(committed);
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "%s stroke at (%.2f, %.2f, %.2f)  r=%.2f  [%zu strokes]",
-                kind == 0 ? "added" : "carved", s.center.x, s.center.y, s.center.z, s.radius,
+  std::snprintf(buf, sizeof(buf), "stroke committed: %zu points -> 1 object (%zu strokes total)",
+                committed.path.size(), app.params.strokes.size());
+  set_action(app, buf);
+  app.dirty = true;
+}
+
+// Deterministic synthetic stroke through the screen centre (used by the verification script
+// and handy for demos): builds a 9-point arc across the surface under the crosshair.
+void debug_stroke(AppState& app) {
+  Vec3 p, n;
+  if (!hit_at(app, kRenderWidth / 2, kRenderHeight / 2, &p, &n)) {
+    set_action(app, "debug stroke: no surface under the crosshair");
+    return;
+  }
+  const Vec3 forward = normalize(current_camera(app).target - current_camera(app).eye);
+  Vec3 tangent = cross(n, forward);
+  if (length(tangent) < 1e-4f) tangent = cross(n, Vec3(0, 1, 0));
+  tangent = normalize(tangent);
+
+  StrokeBuildOptions opts;
+  opts.kind = (app.tool == Tool::kCarve ? 1 : 0);
+  if (ctrl_down()) opts.kind = 1 - opts.kind;
+  opts.radius = app.brush_radius;
+  opts.blend = app.brush_strength;
+  opts.spacing_factor = 0.30f;
+  app.builder.begin(p, n, opts);
+  for (int i = 1; i < 9; ++i) {
+    const float t = (static_cast<float>(i) / 8.0f - 0.5f) * 0.55f;
+    app.builder.add(p + tangent * t, n);
+  }
+  const Stroke s = app.builder.finish();
+  push_undo(app);
+  app.params.strokes.push_back(s);
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), "debug stroke: 9 points, 1 object (total %zu strokes)",
                 app.params.strokes.size());
   set_action(app, buf);
   app.dirty = true;
 }
 
+void undo(AppState& app) {
+  if (app.undo.empty()) { set_action(app, "nothing to undo"); return; }
+  app.redo.push_back(app.params);
+  app.params = app.undo.back();
+  app.undo.pop_back();
+  set_action(app, "undo");
+  app.dirty = true;
+}
+
+void redo(AppState& app) {
+  if (app.redo.empty()) { set_action(app, "nothing to redo"); return; }
+  app.undo.push_back(app.params);
+  app.params = app.redo.back();
+  app.redo.pop_back();
+  set_action(app, "redo");
+  app.dirty = true;
+}
+
 void on_key(AppState& app, WPARAM key) {
   SceneParams& p = app.params;
+  const bool sculpt = sculpt_active(app);
+
+  // digits are mode dependent: presets in ORBIT, brushes in SCULPT
   if (key >= '1' && key <= '6') {
-    p.preset = static_cast<int>(key - '0');
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "preset %d/6: %s", p.preset,
-                  preset_name(static_cast<Preset>(p.preset - 1)));
-    set_action(app, buf);
+    if (sculpt && key <= '2') {
+      app.tool = (key == '1') ? Tool::kBuild : Tool::kCarve;
+      set_action(app, app.tool == Tool::kBuild ? "brush: Build" : "brush: Carve");
+    } else if (!sculpt) {
+      p.preset = static_cast<int>(key - '0');
+      char buf[96];
+      std::snprintf(buf, sizeof(buf), "preset %d/6: %s", p.preset,
+                    preset_name(static_cast<Preset>(p.preset - 1)));
+      set_action(app, buf);
+    }
     app.dirty = true;
     return;
   }
+  if (key == 'Y' && ctrl_down()) { redo(app); return; }
+
   switch (key) {
+    case VK_TAB: app.mode = (app.mode == Mode::kSculpt) ? Mode::kOrbit : Mode::kSculpt;
+      set_action(app, app.mode == Mode::kSculpt ? "sculpt mode" : "orbit mode"); break;
     case '0': p.preset = 0; set_action(app, "custom base"); break;
-    case 'F': sculpt_at(app, kRenderWidth / 2, kRenderHeight / 2, 0); return;
-    case 'G': sculpt_at(app, kRenderWidth / 2, kRenderHeight / 2, 1); return;
-    case '[': app.brush_radius = (std::max)(0.04f, app.brush_radius - 0.02f); set_action(app, "brush -"); break;
-    case ']': app.brush_radius = (std::min)(0.60f, app.brush_radius + 0.02f); set_action(app, "brush +"); break;
-    case 'Z':
-      if (!p.strokes.empty()) { p.strokes.pop_back(); set_action(app, "undo stroke"); }
-      else set_action(app, "nothing to undo");
+    case 'D': debug_stroke(app); return;
+    case '[': app.brush_radius = (std::max)(0.04f, app.brush_radius - 0.02f); set_action(app, "radius -"); break;
+    case ']': app.brush_radius = (std::min)(0.60f, app.brush_radius + 0.02f); set_action(app, "radius +"); break;
+    case ',': app.brush_strength = (std::max)(0.005f, app.brush_strength - 0.01f); set_action(app, "strength -"); break;
+    case '.': app.brush_strength = (std::min)(0.30f, app.brush_strength + 0.01f); set_action(app, "strength +"); break;
+    case 'Z': undo(app); return;
+    case 'X':
+      if (!p.strokes.empty()) {
+        push_undo(app);
+        p.strokes.clear();
+        set_action(app, "all strokes cleared");
+      } else {
+        set_action(app, "nothing to clear");
+      }
       break;
-    case 'X': p.strokes.clear(); set_action(app, "all strokes cleared"); break;
-    case VK_LEFT: app.yaw += 0.12f; set_action(app, "camera left"); break;
-    case VK_RIGHT: app.yaw -= 0.12f; set_action(app, "camera right"); break;
-    case VK_UP: app.pitch = (std::min)(1.4f, app.pitch + 0.10f); set_action(app, "camera up"); break;
-    case VK_DOWN: app.pitch = (std::max)(-1.4f, app.pitch - 0.10f); set_action(app, "camera down"); break;
-    case VK_NEXT: app.distance = (std::max)(1.2f, app.distance - 0.25f); set_action(app, "zoom in"); break;
-    case VK_PRIOR: app.distance = (std::min)(8.0f, app.distance + 0.25f); set_action(app, "zoom out"); break;
-    case 'M': p.mode = (p.mode + 1) % 4; set_action(app, "mode changed"); break;
-    case 'A': p.sphere_radius = (std::max)(0.05f, p.sphere_radius - 0.02f); set_action(app, "sphere -"); break;
-    case 'a': p.sphere_radius = (std::min)(1.20f, p.sphere_radius + 0.02f); set_action(app, "sphere +"); break;
-    case 'B': p.box_half = (std::max)(0.10f, p.box_half - 0.02f); set_action(app, "box -"); break;
-    case 'b': p.box_half = (std::min)(1.20f, p.box_half + 0.02f); set_action(app, "box +"); break;
-    case 'K': p.blend_k = (std::max)(0.001f, p.blend_k - 0.01f); set_action(app, "blend -"); break;
-    case 'k': p.blend_k = (std::min)(0.60f, p.blend_k + 0.01f); set_action(app, "blend +"); break;
+    case 'M': p.mode = (p.mode + 1) % 4; set_action(app, "base mode changed"); break;
     case 'S': set_action(app, save_scene("scene.json", p) ? "saved scene.json" : "save FAILED"); break;
     case 'O': {
       SceneParams loaded;
@@ -195,8 +363,9 @@ void on_key(AppState& app, WPARAM key) {
     }
     case 'H': app.show_help = !app.show_help; break;
     case 'E': {
-      const auto scene = build_scene(p);
-      const Mesh mesh = surface_nets(*scene, scene_bounds(p), 96);
+      const SceneParams eff = effective_params(app);
+      const auto scene = build_scene(eff);
+      const Mesh mesh = surface_nets(*scene, scene_bounds(eff), 96);
       const MeshStats stats = analyse(mesh);
       const bool ok = write_obj("out.obj", mesh) && write_stl("out.stl", mesh);
       char buf[256];
@@ -205,6 +374,12 @@ void on_key(AppState& app, WPARAM key) {
       set_action(app, ok ? buf : "export FAILED");
       break;
     }
+    case VK_LEFT: app.yaw += 0.12f; break;
+    case VK_RIGHT: app.yaw -= 0.12f; break;
+    case VK_UP: app.pitch = (std::min)(1.4f, app.pitch + 0.10f); break;
+    case VK_DOWN: app.pitch = (std::max)(-1.4f, app.pitch - 0.10f); break;
+    case VK_NEXT: app.distance = (std::max)(1.2f, app.distance - 0.25f); break;
+    case VK_PRIOR: app.distance = (std::min)(8.0f, app.distance + 0.25f); break;
     case VK_ESCAPE: PostQuitMessage(0); return;
     default: break;
   }
@@ -213,6 +388,16 @@ void on_key(AppState& app, WPARAM key) {
 
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   static POINT last{};
+  static bool orbit_drag = false;
+
+  auto to_render = [&](int x, int y) {
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    const int cw = (std::max)(1, static_cast<int>(rc.right - rc.left));
+    const int ch = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
+    return std::pair<int, int>(x * kRenderWidth / cw, y * kRenderHeight / ch);
+  };
+
   switch (msg) {
     case WM_CREATE:
       g_app.rgb.assign(static_cast<std::size_t>(3) * kRenderWidth * kRenderHeight, 0);
@@ -223,7 +408,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_bmi.bmiHeader.biPlanes = 1;
       g_bmi.bmiHeader.biBitCount = 32;
       g_bmi.bmiHeader.biCompression = BI_RGB;
-      SetTimer(hwnd, 1, 30, nullptr);
+      SetTimer(hwnd, 1, 16, nullptr);
       return 0;
     case WM_TIMER:
       if (g_app.dirty) { render_frame(g_app); InvalidateRect(hwnd, nullptr, FALSE); }
@@ -233,46 +418,79 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       HDC dc = BeginPaint(hwnd, &ps);
       if (!g_app.rgb.empty()) blit(dc, hwnd, g_app);
       draw_hud(dc, g_app);
+      draw_cursor(dc, hwnd, g_app);
       EndPaint(hwnd, &ps);
       return 0;
     }
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
+      const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+      const auto rp = to_render(x, y);
+      g_app.mouse_x = rp.first;
+      g_app.mouse_y = rp.second;
+      if (sculpt_active(g_app)) {
+        begin_stroke(g_app, rp.first, rp.second);
+      } else {
+        SetCapture(hwnd);
+        orbit_drag = true;
+        last.x = x;
+        last.y = y;
+      }
+      return 0;
+    }
+    case WM_LBUTTONUP:
+      if (g_app.drawing) end_stroke(g_app);
+      if (orbit_drag) { ReleaseCapture(); orbit_drag = false; }
+      return 0;
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
       SetCapture(hwnd);
+      orbit_drag = true;
       last.x = GET_X_LPARAM(lp);
       last.y = GET_Y_LPARAM(lp);
       return 0;
-    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP:
       ReleaseCapture();
+      orbit_drag = false;
       return 0;
     case WM_MOUSEMOVE: {
-      if (!(wp & MK_LBUTTON)) return 0;
       const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
-      g_app.yaw -= (x - last.x) * 0.008f;
-      g_app.pitch = (std::max)(-1.4f, (std::min)(1.4f, g_app.pitch + (y - last.y) * 0.008f));
-      last.x = x;
-      last.y = y;
-      g_app.dirty = true;
-      return 0;
-    }
-    case WM_RBUTTONDOWN: {
-      const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
-      // Map window pixels to the render buffer (the buffer is stretched to the client area).
-      RECT rc;
-      GetClientRect(hwnd, &rc);
-      const int cw = (std::max)(1, static_cast<int>(rc.right - rc.left));
-      const int ch = (std::max)(1, static_cast<int>(rc.bottom - rc.top));
-      const int px = x * kRenderWidth / cw;
-      const int py = y * kRenderHeight / ch;
-      const bool carve = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-      sculpt_at(g_app, px, py, carve ? 1 : 0);
+      const auto rp = to_render(x, y);
+      const bool moved = (rp.first != g_app.mouse_x || rp.second != g_app.mouse_y);
+      g_app.mouse_x = rp.first;
+      g_app.mouse_y = rp.second;
+
+      if (g_app.drawing && (wp & MK_LBUTTON)) {
+        extend_stroke(g_app, rp.first, rp.second);
+        update_hover(g_app);
+        return 0;
+      }
+      if (orbit_drag) {
+        g_app.yaw -= (x - last.x) * 0.008f;
+        g_app.pitch = (std::max)(-1.4f, (std::min)(1.4f, g_app.pitch + (y - last.y) * 0.008f));
+        last.x = x;
+        last.y = y;
+        g_app.dirty = true;
+        return 0;
+      }
+      if (moved) {
+        update_hover(g_app);
+        InvalidateRect(hwnd, nullptr, FALSE);   // cursor only; no re-render needed
+        return 0;
+      }
       return 0;
     }
     case WM_MOUSEWHEEL:
-      g_app.distance = (std::max)(1.2f, (std::min)(8.0f, g_app.distance - GET_WHEEL_DELTA_WPARAM(wp) * 0.0015f));
+      g_app.distance =
+          (std::max)(1.2f, (std::min)(8.0f, g_app.distance - GET_WHEEL_DELTA_WPARAM(wp) * 0.0015f));
       g_app.dirty = true;
       return 0;
     case WM_KEYDOWN:
+      if (wp == VK_SPACE) { if (!g_app.space_held) { g_app.space_held = true; g_app.dirty = true; } return 0; }
       on_key(g_app, wp);
+      return 0;
+    case WM_KEYUP:
+      if (wp == VK_SPACE) { g_app.space_held = false; g_app.dirty = true; return 0; }
       return 0;
     case WM_DESTROY:
       KillTimer(hwnd, 1);
@@ -303,8 +521,11 @@ int main() {
   ShowWindow(hwnd, SW_SHOW);
   UpdateWindow(hwnd);
 
-  std::printf("PrintSDF viewer. F=add blob, G=carve, right-click=add, shift+right=carve,\n");
-  std::printf("[ ]=brush, Z=undo, X=clear, 1-6=presets, 0=custom, E=export, S=save, O=reload\n");
+  std::printf("PrintSDF viewer\n");
+  std::printf("  Tab: sculpt mode   LMB drag: paint   RMB/MMB drag: orbit   wheel: zoom\n");
+  std::printf("  1 Build  2 Carve  Ctrl invert  [ ] radius  , . strength\n");
+  std::printf("  Z undo  Ctrl+Y redo  D debug stroke  1-6 presets (orbit mode)\n");
+  std::printf("  E export  S save  O reload  H help  Esc quit\n");
 
   MSG msg;
   while (GetMessageA(&msg, nullptr, 0, 0) > 0) {

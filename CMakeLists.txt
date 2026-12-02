@@ -23,6 +23,7 @@ add_library(printsdf_core STATIC
   src/core/ops.cpp
   src/core/json.cpp
   src/core/json_parse.cpp
+  src/core/stroke_builder.cpp
   src/core/scene.cpp
   src/render/cpu_renderer.cpp
   src/render/surface_nets.cpp

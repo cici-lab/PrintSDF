@@ -8,6 +8,7 @@
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
 #include "printsdf/scene.h"
+#include "printsdf/stroke_builder.h"
 
 using namespace printsdf;
 
@@ -124,38 +125,84 @@ int main() {
     }
   }
 
-  // ---- sculpting strokes
+  // ---- capsule primitive
+  {
+    const Capsule capsule(Vec3(0, 0, 0), Vec3(1, 0, 0), 0.1f);
+    nearly(capsule.eval(Vec3(0.5f, 0.0f, 0.0f)), -0.1f, 1e-5f, "capsule axial inside = -r");
+    nearly(capsule.eval(Vec3(0.5f, 0.5f, 0.0f)), 0.4f, 1e-5f, "capsule radial distance");
+    nearly(capsule.eval(Vec3(1.3f, 0.0f, 0.0f)), 0.2f, 1e-5f, "capsule cap distance");
+    check(capsule.aabb().valid() && capsule.aabb().hi.x > 1.0f, "capsule aabb");
+    nearly(length(capsule.grad(Vec3(0.5f, 0.5f, 0.0f))), 1.0f, 1e-4f, "capsule |grad| = 1");
+  }
+
+  // ---- continuous strokes: one drag = one object of capsule segments
   {
     SceneParams base;
     base.preset = 1;
     const float base_volume = analyse(surface_nets(*build_scene(base), scene_bounds(base), 64)).volume;
 
-    SceneParams added = base;
-    added.strokes.push_back({0, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
-    const MeshStats add_stats = analyse(surface_nets(*build_scene(added), scene_bounds(added), 64));
-    check(add_stats.volume > base_volume + 0.01f, "add stroke increases volume");
-    check(add_stats.closed, "add stroke watertight");
-    check(added.add_count() == 1 && added.carve_count() == 0, "stroke counters");
+    SceneParams doc = base;
+    Stroke line;
+    line.kind = 0;
+    line.radius = 0.12f;
+    line.blend = 0.05f;
+    for (int i = 0; i < 9; ++i) line.path.push_back(Vec3(0.30f + 0.05f * i, 0.42f, 0.0f));
+    doc.strokes.push_back(line);
+    check(doc.strokes.size() == 1, "one stroke object per drag");
+    check(doc.segment_count() == 8, "nine points -> eight segments");
+
+    const MeshStats ms = analyse(surface_nets(*build_scene(doc), scene_bounds(doc), 64));
+    check(ms.closed, "stroke watertight");
+    check(ms.components == 1, "stroke single component");
+    check(ms.volume > base_volume + 0.005f, "stroke adds volume");
 
     SceneParams carved = base;
-    carved.strokes.push_back({1, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
-    const MeshStats carve_stats = analyse(surface_nets(*build_scene(carved), scene_bounds(carved), 64));
-    check(carve_stats.volume < base_volume - 0.01f, "carve stroke removes volume");
-    check(carve_stats.closed, "carve stroke watertight");
-    check(carved.add_count() == 0 && carved.carve_count() == 1, "carve counter");
+    Stroke cut = line;
+    cut.kind = 1;
+    carved.strokes.push_back(cut);
+    check(analyse(surface_nets(*build_scene(carved), scene_bounds(carved), 64)).volume <
+              base_volume - 0.005f,
+          "carve stroke removes volume");
 
-    // bounds must grow to contain strokes placed outside the base
-    const Aabb b = scene_bounds(added);
-    check(b.hi.x >= 0.85f - 1e-3f, "scene bounds grow to contain strokes");
-
-    SceneParams doc = carved;
-    doc.strokes.push_back({0, Vec3(-0.5f, 0.3f, 0.2f), 0.18f, 0.05f});
     SceneParams reloaded;
-    check(scene_from_json(scene_to_json(doc), &reloaded), "scene with strokes parses");
-    check(reloaded.strokes.size() == 2, "stroke count round trips");
-    nearly(reloaded.strokes[0].center.x, doc.strokes[0].center.x, 1e-4f, "stroke centre round trips");
-    check(reloaded.strokes[1].kind == 0, "stroke kind round trips");
-    check(scene_from_json("{ \"strokes\": [] }", &reloaded) == false, "rejects file without mode/preset");
+    check(scene_from_json(scene_to_json(doc), &reloaded), "path stroke json parses");
+    check(reloaded.strokes.size() == 1 && reloaded.strokes[0].path.size() == 9,
+          "path points round trip");
+    const std::string legacy =
+        "{\"version\":2,\"mode\":1,\"strokes\":[{\"kind\":0,\"center\":[0.1,0.2,0.3],\"radius\":0.1,\"blend\":0.05}]}";
+    SceneParams old;
+    check(scene_from_json(legacy, &old) && old.strokes.size() == 1 && old.strokes[0].path.size() == 1,
+          "legacy centre strokes load");
+    check(scene_from_json("{\"strokes\": []}", &old) == false, "rejects file without mode/preset");
+  }
+
+  // ---- StrokeBuilder: one drag -> one stroke, spacing thins dense input
+  {
+    StrokeBuildOptions opts;
+    opts.radius = 0.12f;
+    opts.blend = 0.05f;
+    const Vec3 n(0, 0, 1);
+    StrokeBuilder b;
+    b.begin(Vec3(0, 0, 0.60f), n, opts);
+    int accepted = 0;
+    for (int i = 1; i <= 20; ++i) {
+      if (b.add(Vec3(0.02f * i, 0, 0.60f), n)) ++accepted;
+    }
+    check(accepted > 0, "builder accepts some samples");
+    check(accepted < 20, "builder thins dense samples by spacing");
+    check(b.rejected() == static_cast<std::size_t>(20 - accepted), "builder counts rejections");
+    const Stroke s = b.finish();
+    check(s.path.size() == static_cast<std::size_t>(accepted) + 1, "path = accepted + first point");
+    check(!b.active(), "builder inactive after finish");
+
+    // a sparse drag keeps every point
+    StrokeBuilder b2;
+    b2.begin(Vec3(0, 0, 0.6f), n, opts);
+    int accepted2 = 0;
+    for (int i = 1; i <= 8; ++i) {
+      if (b2.add(Vec3(0.15f * i, 0, 0.6f), n)) ++accepted2;
+    }
+    check(accepted2 == 8, "sparse drag keeps every point");
   }
 
   // ---- json

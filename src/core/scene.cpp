@@ -80,6 +80,12 @@ std::size_t SceneParams::carve_count() const {
                                                 [](const Stroke& s) { return s.kind != 0; }));
 }
 
+std::size_t SceneParams::segment_count() const {
+  std::size_t n = 0;
+  for (const Stroke& s : strokes) n += s.path.size() > 1 ? s.path.size() - 1 : 1;
+  return n;
+}
+
 namespace {
 
 Vec3 read_vec3(const JValue* v, const Vec3& fallback) {
@@ -106,15 +112,42 @@ NodePtr build_base(const SceneParams& p) {
   }
 }
 
+// A stroke becomes a chain of capsules, merged into one node (balanced tree keeps eval depth low).
+NodePtr build_stroke_node(const Stroke& s) {
+  if (s.path.empty()) return nullptr;
+  if (s.path.size() == 1) {
+    return std::make_shared<Translate>(std::make_shared<Sphere>(s.radius), s.path[0]);
+  }
+  std::vector<NodePtr> segments;
+  segments.reserve(s.path.size() - 1);
+  for (std::size_t i = 0; i + 1 < s.path.size(); ++i) {
+    segments.push_back(std::make_shared<Capsule>(s.path[i], s.path[i + 1], s.radius));
+  }
+  while (segments.size() > 1) {
+    std::vector<NodePtr> merged;
+    merged.reserve((segments.size() + 1) / 2);
+    for (std::size_t i = 0; i < segments.size(); i += 2) {
+      if (i + 1 < segments.size()) {
+        merged.push_back(std::make_shared<Union>(std::vector<NodePtr>{segments[i], segments[i + 1]}));
+      } else {
+        merged.push_back(segments[i]);
+      }
+    }
+    segments.swap(merged);
+  }
+  return segments.front();
+}
+
 NodePtr build_scene(const SceneParams& p) {
   NodePtr node = build_base(p);
   for (const Stroke& s : p.strokes) {
-    auto ball = std::make_shared<Translate>(std::make_shared<Sphere>(s.radius), s.center);
+    NodePtr stroke = build_stroke_node(s);
+    if (!stroke) continue;
     const float k = s.blend > 0.0005f ? s.blend : 0.0005f;
     if (s.kind == 0) {
-      node = std::make_shared<SmoothUnion>(node, ball, k);
+      node = std::make_shared<SmoothUnion>(node, stroke, k);
     } else {
-      node = std::make_shared<SmoothSubtraction>(node, ball, k);
+      node = std::make_shared<SmoothSubtraction>(node, stroke, k);
     }
   }
   return node;
@@ -131,15 +164,16 @@ Aabb scene_bounds(const SceneParams& p) {
                               std::max(p.sphere_radius, p.box_half) + p.blend_k + 0.05f));
   for (const Stroke& s : p.strokes) {
     const float r = s.radius + s.blend;
-    box.expand(Aabb(Vec3(s.center.x - r, s.center.y - r, s.center.z - r),
-                    Vec3(s.center.x + r, s.center.y + r, s.center.z + r)));
+    for (const Vec3& q : s.path) {
+      box.expand(Aabb(Vec3(q.x - r, q.y - r, q.z - r), Vec3(q.x + r, q.y + r, q.z + r)));
+    }
   }
   return box.expanded(0.02f);
 }
 
 std::string scene_to_json(const SceneParams& p) {
   std::ostringstream os;
-  os << "{\n  \"version\": 2,\n  \"name\": \"interactive scene\",\n"
+  os << "{\n  \"version\": 3,\n  \"name\": \"interactive scene\",\n"
      << "  \"preset\": " << p.preset << ",\n"
      << "  \"preset_name\": \""
      << (p.preset >= 1 ? preset_name(static_cast<Preset>(p.preset - 1)) : "custom") << "\",\n"
@@ -151,9 +185,13 @@ std::string scene_to_json(const SceneParams& p) {
      << "  \"strokes\": [\n";
   for (std::size_t i = 0; i < p.strokes.size(); ++i) {
     const Stroke& s = p.strokes[i];
-    os << "    {\"kind\": " << s.kind << ", \"center\": [" << s.center.x << ", " << s.center.y << ", "
-       << s.center.z << "], \"radius\": " << s.radius << ", \"blend\": " << s.blend << "}"
-       << (i + 1 < p.strokes.size() ? "," : "") << "\n";
+    os << "    {\"kind\": " << s.kind << ", \"radius\": " << s.radius
+       << ", \"blend\": " << s.blend << ", \"path\": [";
+    for (std::size_t j = 0; j < s.path.size(); ++j) {
+      const Vec3& q = s.path[j];
+      os << "[" << q.x << ", " << q.y << ", " << q.z << "]" << (j + 1 < s.path.size() ? ", " : "");
+    }
+    os << "]}" << (i + 1 < p.strokes.size() ? "," : "") << "\n";
   }
   os << "  ]\n}\n";
   return os.str();
@@ -164,14 +202,18 @@ bool scene_from_json(const std::string& text, SceneParams* p) {
   bool ok = false;
   const JValue root = parse_json(text, &ok);
   if (!ok || root.type != JValue::Type::kObject) return false;
-  if (!root.find("mode") && !root.find("preset")) return false;  // not our schema
+  if (!root.find("mode") && !root.find("preset")) return false;
 
   p->preset = static_cast<int>(root.find("preset") ? root.find("preset")->number_or(0) : 0);
   p->mode = static_cast<int>(root.find("mode") ? root.find("mode")->number_or(1) : 1);
-  p->sphere_radius = static_cast<float>(root.find("sphere_radius") ? root.find("sphere_radius")->number_or(p->sphere_radius) : p->sphere_radius);
-  p->box_half = static_cast<float>(root.find("box_half") ? root.find("box_half")->number_or(p->box_half) : p->box_half);
-  p->box_height = static_cast<float>(root.find("box_height") ? root.find("box_height")->number_or(p->box_height) : p->box_height);
-  p->blend_k = static_cast<float>(root.find("blend_k") ? root.find("blend_k")->number_or(p->blend_k) : p->blend_k);
+  auto num = [&](const char* key, float fallback) {
+    const JValue* v = root.find(key);
+    return v ? static_cast<float>(v->number_or(fallback)) : fallback;
+  };
+  p->sphere_radius = num("sphere_radius", p->sphere_radius);
+  p->box_half = num("box_half", p->box_half);
+  p->box_height = num("box_height", p->box_height);
+  p->blend_k = num("blend_k", p->blend_k);
 
   p->strokes.clear();
   const JValue* strokes = root.find("strokes");
@@ -180,9 +222,15 @@ bool scene_from_json(const std::string& text, SceneParams* p) {
       if (item.type != JValue::Type::kObject) continue;
       Stroke s;
       s.kind = static_cast<int>(item.find("kind") ? item.find("kind")->number_or(0) : 0);
-      s.center = read_vec3(item.find("center"), Vec3(0, 0, 0));
       s.radius = static_cast<float>(item.find("radius") ? item.find("radius")->number_or(0.12) : 0.12);
       s.blend = static_cast<float>(item.find("blend") ? item.find("blend")->number_or(0.05) : 0.05);
+      const JValue* path = item.find("path");
+      if (path && path->type == JValue::Type::kArray) {
+        for (const JValue& pt : path->array) s.path.push_back(read_vec3(&pt, Vec3(0, 0, 0)));
+      } else {
+        // older files stored a single centre point -- accept them
+        s.path.push_back(read_vec3(item.find("center"), Vec3(0, 0, 0)));
+      }
       p->strokes.push_back(s);
     }
   }

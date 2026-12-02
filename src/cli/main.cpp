@@ -10,6 +10,7 @@
 #include "printsdf/mesh.h"
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
+#include "printsdf/stroke_builder.h"
 #include "printsdf/scene.h"
 #include "render/cpu_renderer.h"
 
@@ -57,6 +58,7 @@ void usage() {
       "  printsdf_cli load <file.json>                print the scene that was loaded\n"
       "  printsdf_cli export <out.obj|out.stl> [res] [preset]   mesh export + topology report\n"
       "  printsdf_cli sculpt-demo [out.obj] [res]     apply deterministic strokes and export\n"
+      "  printsdf_cli stroke-sim [out.obj] [res]      one simulated drag -> one stroke, then export\n"
       "  printsdf_cli selftest                        round trip + six-model gallery + sculpting\n"
       "presets: 1 sphere | 2 box | 3 dumbbell | 4 cup | 5 thin shell | 6 bridge\n");
 }
@@ -101,22 +103,100 @@ int do_export(const std::string& path, int resolution, int preset) {
   return (r.ok && r.closed && r.components == 1 && r.volume > 0.0f) ? 0 : 1;
 }
 
+int make_arc_stroke(Stroke* s, const Vec3& centre, const Vec3& normal, float span, int points) {
+  Vec3 tangent = cross(normal, Vec3(0.0f, 1.0f, 0.0f));
+  if (length(tangent) < 1e-4f) tangent = cross(normal, Vec3(1.0f, 0.0f, 0.0f));
+  tangent = normalize(tangent);
+  s->path.clear();
+  const float offset = (s->kind == 0 ? -0.30f : 0.35f) * s->radius;
+  for (int i = 0; i < points; ++i) {
+    const float t = (static_cast<float>(i) / static_cast<float>(points - 1) - 0.5f) * span;
+    s->path.push_back(centre + tangent * t + normal * offset);
+  }
+  return points;
+}
+
 int do_sculpt_demo(const std::string& path, int resolution) {
   SceneParams p;
   p.preset = 1;  // start from the sphere
-  p.strokes.push_back({0, Vec3(0.55f, 0.35f, 0.0f), 0.20f, 0.06f});   // add a blob (arm)
-  p.strokes.push_back({0, Vec3(0.75f, 0.55f, 0.0f), 0.14f, 0.06f});   // add a smaller blob (hand)
-  p.strokes.push_back({1, Vec3(0.0f, 0.60f, 0.0f), 0.22f, 0.06f});    // carve a dent on top
+  Stroke arm;
+  arm.kind = 0;
+  arm.radius = 0.16f;
+  arm.blend = 0.06f;
+  make_arc_stroke(&arm, Vec3(0.45f, 0.30f, 0.0f), normalize(Vec3(0.6f, 0.7f, 0.0f)), 0.55f, 9);
+  p.strokes.push_back(arm);
+
+  Stroke dent;
+  dent.kind = 1;
+  dent.radius = 0.14f;
+  dent.blend = 0.05f;
+  make_arc_stroke(&dent, Vec3(0.0f, 0.55f, 0.0f), normalize(Vec3(0.0f, 1.0f, 0.0f)), 0.45f, 7);
+  p.strokes.push_back(dent);
+
   const auto scene = build_scene(p);
   const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
   const MeshStats stats = analyse(mesh);
   const bool ok = write_obj(path, mesh);
   std::printf("sculpt-demo -> %s\n", path.c_str());
-  std::printf("  strokes      : %zu add, %zu carve\n", p.add_count(), p.carve_count());
+  std::printf("  strokes      : %zu add, %zu carve  (%zu capsule segments)\n", p.add_count(),
+              p.carve_count(), p.segment_count());
   std::printf("  triangles    : %zu\n  components   : %d\n  volume       : %.6f\n",
               mesh.triangle_count(), stats.components, stats.volume);
   std::printf("  closed       : %s\n", stats.closed ? "yes" : "NO");
   return (ok && stats.closed && stats.components == 1) ? 0 : 1;
+}
+
+// Simulates what the viewer does for one mouse drag: a sequence of surface hits along an arc
+// on the sphere, fed through StrokeBuilder. Verifies the P1 invariant without a window.
+int do_stroke_sim(const std::string& path, int resolution) {
+  SceneParams params;
+  params.preset = 1;  // sphere of radius 0.60
+  const auto base = build_scene(params);
+  const float radius = 0.60f;
+
+  StrokeBuildOptions opts;
+  opts.kind = 0;
+  opts.radius = 0.12f;
+  opts.blend = 0.05f;
+
+  // 40 "mouse positions" along a 60-degree arc on the sphere: way more hits than we need.
+  const int samples = 40;
+  const float span = 1.05f;  // ~60 degrees of arc
+  StrokeBuilder builder;
+  for (int i = 0; i < samples; ++i) {
+    const float t = static_cast<float>(i) / static_cast<float>(samples - 1);
+    const float angle = -0.5f * span + t * span;
+    const Vec3 normal(std::cos(angle), std::sin(angle), 0.0f);
+    const Vec3 surface = normal * radius;
+    if (i == 0) {
+      builder.begin(surface, normal, opts);
+    } else {
+      builder.add(surface, normal);
+    }
+  }
+  const Stroke stroke = builder.finish();
+  std::printf("stroke-sim: one drag across %d mouse positions\n", samples);
+  std::printf("  accepted path points : %zu\n", stroke.path.size());
+  std::printf("  rejected (spacing)   : %zu\n", builder.rejected());
+  std::printf("  spacing              : %.4f\n", builder.spacing());
+  std::printf("  capsule segments     : %zu\n", stroke.path.size() > 1 ? stroke.path.size() - 1 : 1);
+
+  params.strokes.push_back(stroke);
+  std::printf("  strokes in scene     : %zu (one drag = one stroke)\n", params.strokes.size());
+
+  const auto scene = build_scene(params);
+  const Mesh mesh = surface_nets(*scene, scene_bounds(params), resolution);
+  const MeshStats stats = analyse(mesh);
+  const bool ok = write_obj(path, mesh);
+  std::printf("  export %s: %s\n", path.c_str(), ok ? "ok" : "FAILED");
+  std::printf("  triangles            : %zu\n  closed               : %s\n  volume  %.5f -> %.5f\n",
+              mesh.triangle_count(), stats.closed ? "yes" : "NO",
+              analyse(surface_nets(*base, scene_bounds(params), resolution)).volume, stats.volume);
+
+  const bool pass = stroke.path.size() >= 8 && params.strokes.size() == 1 && ok && stats.closed &&
+                    stats.components == 1;
+  std::printf("  verdict              : %s\n", pass ? "PASS (one drag -> one watertight stroke)" : "FAIL");
+  return pass ? 0 : 1;
 }
 
 int do_selftest() {
@@ -171,36 +251,89 @@ int do_selftest() {
     expect(r.volume > 0.0f, "outward orientation");
   }
 
-  std::printf("selftest: sculpting strokes\n");
+  std::printf("selftest: stroke sculpting (P1)\n");
   {
+    // capsule primitive: distance to a thick segment
+    const Capsule capsule(Vec3(0, 0, 0), Vec3(1, 0, 0), 0.1f);
+    std::printf("  capsule: d(0.5,0.5,0)=%.4f  K=%.2f\n", capsule.eval(Vec3(0.5f, 0.5f, 0.0f)),
+                capsule.lipschitz());
+    expect(std::fabs(capsule.eval(Vec3(0.5f, 0.5f, 0.0f)) - 0.4f) < 1e-4f, "capsule distance");
+    expect(std::fabs(capsule.eval(Vec3(0.5f, 0.0f, 0.0f)) + 0.1f) < 1e-4f, "capsule inside");
+
     SceneParams base;
-    base.preset = 1;  // sphere, volume ~0.905
-    const Mesh base_mesh = surface_nets(*build_scene(base), scene_bounds(base), 96);
-    const float base_volume = analyse(base_mesh).volume;
+    base.preset = 1;
+    const float base_volume = analyse(surface_nets(*build_scene(base), scene_bounds(base), 96)).volume;
 
-    SceneParams added = base;
-    added.strokes.push_back({0, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
-    const Mesh add_mesh = surface_nets(*build_scene(added), scene_bounds(added), 96);
-    const MeshStats add_stats = analyse(add_mesh);
-    expect(add_stats.volume > base_volume + 0.01f, "add stroke increases volume");
-    expect(add_stats.closed, "add stroke stays watertight");
-    expect(add_stats.components == 1, "add stroke stays one component");
+    // one continuous stroke of nine points: a single object, eight capsule segments
+    SceneParams doc = base;
+    Stroke line;
+    line.kind = 0;
+    line.radius = 0.12f;
+    line.blend = 0.05f;
+    for (int i = 0; i < 9; ++i) {
+      line.path.push_back(Vec3(0.30f + 0.05f * i, 0.42f, 0.0f));
+    }
+    doc.strokes.push_back(line);
+    expect(doc.strokes.size() == 1, "one drag = one stroke");
+    expect(doc.segment_count() == 8, "nine points = eight capsule segments");
 
+    const MeshStats ms = analyse(surface_nets(*build_scene(doc), scene_bounds(doc), 96));
+    expect(ms.closed, "continuous stroke stays watertight");
+    expect(ms.components == 1, "continuous stroke stays one component");
+    expect(ms.volume > base_volume + 0.005f, "continuous stroke adds volume");
+
+    // the same path stored as nine separate stamps must need more objects and more segments
+    SceneParams stamps = base;
+    for (int i = 0; i < 9; ++i) {
+      Stroke s;
+      s.kind = 0;
+      s.radius = line.radius;
+      s.blend = line.blend;
+      s.path.push_back(line.path[i]);
+      stamps.strokes.push_back(s);
+    }
+    expect(stamps.strokes.size() == 9, "nine stamps = nine objects");
+    expect(stamps.segment_count() == 9, "nine stamps = nine segments");
+
+    // carve stroke removes volume
     SceneParams carved = base;
-    carved.strokes.push_back({1, Vec3(0.6f, 0.0f, 0.0f), 0.25f, 0.06f});
-    const Mesh carve_mesh = surface_nets(*build_scene(carved), scene_bounds(carved), 96);
-    const MeshStats carve_stats = analyse(carve_mesh);
-    expect(carve_stats.volume < base_volume - 0.01f, "carve stroke removes volume");
-    expect(carve_stats.closed, "carve stroke stays watertight");
+    Stroke cut = line;
+    cut.kind = 1;
+    carved.strokes.push_back(cut);
+    const MeshStats cs = analyse(surface_nets(*build_scene(carved), scene_bounds(carved), 96));
+    expect(cs.closed, "carve stroke stays watertight");
+    expect(cs.volume < base_volume - 0.005f, "carve stroke removes volume");
 
-    SceneParams doc = carved;
-    doc.strokes.push_back({0, Vec3(-0.5f, 0.3f, 0.2f), 0.18f, 0.05f});
+    // StrokeBuilder: spacing rejects dense input, and one drag still yields one stroke
+    {
+      StrokeBuildOptions opts;
+      opts.radius = 0.12f;
+      StrokeBuilder b;
+      const Vec3 n(0, 0, 1);
+      b.begin(Vec3(0, 0, 0.60f), n, opts);
+      const int dense = 20;
+      int accepted = 0;
+      for (int i = 1; i <= dense; ++i) {
+        // 10x denser than the spacing threshold
+        const float step = 0.02f * static_cast<float>(i);
+        if (b.add(Vec3(step, 0, 0.60f), n)) ++accepted;
+      }
+      expect(accepted < dense / 2, "dense mouse moves are thinned by spacing");
+      const Stroke s = b.finish();
+      expect(s.path.size() >= 2, "builder produced a path");
+      expect(b.rejected() > 0, "builder counted rejected samples");
+    }
+
+    // JSON round trip keeps the whole path, and still accepts the old single-point format
     SceneParams reloaded;
-    expect(scene_from_json(scene_to_json(doc), &reloaded), "scene with strokes parses");
-    expect(reloaded.strokes.size() == doc.strokes.size(), "stroke count round trips");
-    expect(std::fabs(reloaded.strokes[0].center.x - doc.strokes[0].center.x) < 1e-4f,
-           "stroke centre round trips");
-    expect(reloaded.strokes[1].kind == 0, "stroke kind round trips");
+    expect(scene_from_json(scene_to_json(doc), &reloaded), "scene with a path stroke parses");
+    expect(reloaded.strokes.size() == 1 && reloaded.strokes[0].path.size() == 9,
+           "all nine path points round trip");
+    expect(std::fabs(reloaded.strokes[0].path[4].y - 0.42f) < 1e-4f, "path coordinate round trips");
+    const std::string legacy = "{\"version\":2,\"mode\":1,\"strokes\":[{\"kind\":0,\"center\":[0.1,0.2,0.3],\"radius\":0.1,\"blend\":0.05}]}";
+    SceneParams old;
+    expect(scene_from_json(legacy, &old) && old.strokes.size() == 1 && old.strokes[0].path.size() == 1,
+           "legacy single-point strokes still load");
   }
 
   std::printf("selftest: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
@@ -270,6 +403,12 @@ int main(int argc, char** argv) {
     const std::string path = args.size() > 1 ? args[1] : "sculpt_demo.obj";
     const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
     return do_sculpt_demo(path, res);
+  }
+
+  if (args[0] == "stroke-sim") {
+    const std::string path = args.size() > 1 ? args[1] : "stroke_sim.obj";
+    const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
+    return do_stroke_sim(path, res);
   }
 
   if (args[0] == "selftest") return do_selftest();
