@@ -62,4 +62,37 @@ class Capsule : public SdfNode {
   float radius_;
 };
 
+
+// Capped cylinder along the local Y axis: radius r, half height h.
+// With h small it is a disc; with r small it is a rod.
+class Cylinder : public SdfNode {
+ public:
+  Cylinder(float radius, float half_height) : radius_(radius), half_height_(half_height) {}
+  float eval(const Vec3& p) const override { return eval_axis_y(p); }
+  Vec3 grad(const Vec3& p) const override;
+  float lipschitz() const override { return 1.0f; }
+  Aabb aabb() const override;
+  void write_json(std::ostream& os) const override;
+
+ private:
+  float eval_axis_y(const Vec3& p) const;
+  float radius_;
+  float half_height_;
+};
+
+// Round cone (tapered capsule) from a (radius ra) to b (radius rb): the "point / horn" brush.
+class RoundCone : public SdfNode {
+ public:
+  RoundCone(const Vec3& a, const Vec3& b, float radius_a, float radius_b)
+      : a_(a), b_(b), radius_a_(radius_a), radius_b_(radius_b) {}
+  float eval(const Vec3& p) const override;
+  float lipschitz() const override { return 1.0f; }
+  Aabb aabb() const override;
+  void write_json(std::ostream& os) const override;
+
+ private:
+  Vec3 a_, b_;
+  float radius_a_, radius_b_;
+};
+
 }  // namespace printsdf

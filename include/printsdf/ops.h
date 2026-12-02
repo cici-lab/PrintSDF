@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <ostream>
 #include <vector>
 
@@ -92,6 +93,63 @@ class SmoothUnion : public SdfNode {
  private:
   NodePtr a_, b_;
   float k_;  // blend width, > 0
+};
+
+// Oriented frame: d(p) = child((x,y,z) local coords), local = (dot(p-o,ex), dot(p-o,ey), dot(p-o,ez)).
+// A rotation is an isometry, so the child's Lipschitz bound is unchanged.
+class Frame : public SdfNode {
+ public:
+  Frame(NodePtr child, const Vec3& origin, const Vec3& ex, const Vec3& ey, const Vec3& ez)
+      : child_(std::move(child)), origin_(origin), ex_(ex), ey_(ey), ez_(ez) {}
+  float eval(const Vec3& p) const override { return child_->eval(to_local(p)); }
+  Vec3 grad(const Vec3& p) const override { return to_world(child_->grad(to_local(p))); }
+  float lipschitz() const override { return child_->lipschitz(); }
+  Aabb aabb() const override;
+  void write_json(std::ostream& os) const override;
+
+ private:
+  Vec3 to_local(const Vec3& p) const {
+    const Vec3 d = p - origin_;
+    return Vec3(dot(d, ex_), dot(d, ey_), dot(d, ez_));
+  }
+  Vec3 to_world(const Vec3& v) const { return ex_ * v.x + ey_ * v.y + ez_ * v.z; }
+
+  NodePtr child_;
+  Vec3 origin_, ex_, ey_, ez_;
+};
+
+// Spherical offset (rounding): d(p) = child(p) - radius. Exact and still 1-Lipschitz.
+class Round : public SdfNode {
+ public:
+  Round(NodePtr child, float radius) : child_(std::move(child)), radius_(radius) {}
+  float eval(const Vec3& p) const override { return child_->eval(p) - radius_; }
+  float lipschitz() const override { return child_->lipschitz(); }
+  Aabb aabb() const override { return child_->aabb().expanded(radius_); }
+  void write_json(std::ostream& os) const override;
+
+ private:
+  NodePtr child_;
+  float radius_;
+};
+
+// Clay / inflate brush: pushes the surface out by `amount` inside the brush tube, smoothly.
+//   f'(p) = f(p) - amount * max(0, 1 - |brush(p)| / falloff)
+// Negative amount digs in (same brush, inverted).
+class Inflate : public SdfNode {
+ public:
+  Inflate(NodePtr base, NodePtr brush, float amount, float falloff)
+      : base_(std::move(base)), brush_(std::move(brush)), amount_(amount),
+        falloff_((std::max)(falloff, 1e-4f)) {}
+  float eval(const Vec3& p) const override;
+  float lipschitz() const override {
+    return base_->lipschitz() + std::fabs(amount_) / falloff_;
+  }
+  Aabb aabb() const override { return base_->aabb().expanded(std::fabs(amount_) + 1e-3f); }
+  void write_json(std::ostream& os) const override;
+
+ private:
+  NodePtr base_, brush_;
+  float amount_, falloff_;
 };
 
 float smooth_min(float a, float b, float k);

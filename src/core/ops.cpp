@@ -121,4 +121,50 @@ void SmoothUnion::write_json(std::ostream& os) const {
   os << "}";
 }
 
+
+Aabb Frame::aabb() const {
+  const Aabb b = child_->aabb();
+  Aabb out;
+  bool first = true;
+  for (int i = 0; i < 8; ++i) {
+    const Vec3 local((i & 1) ? b.hi.x : b.lo.x, (i & 2) ? b.hi.y : b.lo.y,
+                     (i & 4) ? b.hi.z : b.lo.z);
+    const Vec3 world = origin_ + to_world(local);
+    if (first) { out = {world, world}; first = false; }
+    else out.expand(world);
+  }
+  return out;
+}
+
+void Frame::write_json(std::ostream& os) const {
+  os << "{\"type\":\"frame\",\"origin\":[" << origin_.x << "," << origin_.y << "," << origin_.z
+     << "],\"ex\":[" << ex_.x << "," << ex_.y << "," << ex_.z << "],\"ey\":[" << ey_.x << ","
+     << ey_.y << "," << ey_.z << "],\"ez\":[" << ez_.x << "," << ez_.y << "," << ez_.z
+     << "],\"child\":";
+  child_->write_json(os);
+  os << "}";
+}
+
+void Round::write_json(std::ostream& os) const {
+  os << "{\"type\":\"round\",\"radius\":" << radius_ << ",\"child\":";
+  child_->write_json(os);
+  os << "}";
+}
+
+float Inflate::eval(const Vec3& p) const {
+  const float d = base_->eval(p);
+  const float db = brush_->eval(p);
+  const float w = (std::max)(0.0f, 1.0f - std::fabs(db) / falloff_);
+  return d - amount_ * w;
+}
+
+void Inflate::write_json(std::ostream& os) const {
+  os << "{\"type\":\"inflate\",\"amount\":" << amount_ << ",\"falloff\":" << falloff_
+     << ",\"base\":";
+  base_->write_json(os);
+  os << ",\"brush\":";
+  brush_->write_json(os);
+  os << "}";
+}
+
 }  // namespace printsdf

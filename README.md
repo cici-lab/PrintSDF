@@ -22,6 +22,8 @@ checked instead of assumed.
 | CSG: union, intersection, subtraction, smooth union | done |
 | **Interactive viewer** (Win32 window, threaded software sphere tracer) | **done** - see `docs/viewer-shot.png` |
 | **Sculpting P1**: continuous drag strokes (capsule chains), brush cursor, Ctrl-invert, undo/redo | **done** |
+| **Brush shapes (A)**: ball / box / plate / rod / cone sweeps, oriented by the surface normal | **done** |
+| **Clay feel (C)**: inflate/deflate along the normal (smooth bulge instead of a welded blob) | **done** |
 | **Sculpt loop**: orbit/zoom + keys drive radius, box size, blend width, CSG mode | **done** |
 | **Six showcase models** (keys 1-6, all rotatable / savable / exportable) | **done** - see `docs/presets-grid.png` |
 | **Save / load** (`scene.json`, including which preset is active) | **done** |
@@ -79,6 +81,8 @@ Two modes: **ORBIT** (default) and **SCULPT** (`Tab`, or hold `Space`).
 | **left drag** | SCULPT: paint a continuous stroke (ORBIT: rotate) |
 | **right / middle drag** | orbit, in either mode (so you can turn while sculpting) |
 | `1` / `2` | SCULPT: Build brush / Carve brush (ORBIT: preset `1`) |
+| `3` | SCULPT: cycle brush shape - ball, box, plate, rod, cone |
+| `4` | SCULPT: cycle feel - boolean (smooth union) or clay (inflate along the normal) |
 | `Ctrl` (held) | invert the brush while painting |
 | `[` / `]` | brush radius -/+ |
 | `,` / `.` | stroke strength (blend width) -/+ |

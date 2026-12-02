@@ -59,6 +59,8 @@ void usage() {
       "  printsdf_cli export <out.obj|out.stl> [res] [preset]   mesh export + topology report\n"
       "  printsdf_cli sculpt-demo [out.obj] [res]     apply deterministic strokes and export\n"
       "  printsdf_cli stroke-sim [out.obj] [res]      one simulated drag -> one stroke, then export\n"
+      "  printsdf_cli brush-shapes <prefix> [res]     one stroke with each brush shape (ball/box/plate/disc/cone)\n"
+      "  printsdf_cli clay-demo <out.obj> [res]      boolean stroke vs clay stroke on the same path\n"
       "  printsdf_cli selftest                        round trip + six-model gallery + sculpting\n"
       "presets: 1 sphere | 2 box | 3 dumbbell | 4 cup | 5 thin shell | 6 bridge\n");
 }
@@ -257,6 +259,87 @@ int do_stages(const std::string& prefix, int w, int h) {
   return 0;
 }
 
+// Builds one stroke along an arc on the base model; `shape`/`style` choose the brush.
+Stroke make_arc(float sphere_radius, float t0, float t1, int points, float brush_radius, int kind,
+                int shape, int style) {
+  Stroke s;
+  s.kind = kind;
+  s.shape = shape;
+  s.style = style;
+  s.radius = brush_radius;
+  s.blend = 0.05f;
+  for (int i = 0; i < points; ++i) {
+    const float t = t0 + (t1 - t0) * static_cast<float>(i) / static_cast<float>(points - 1);
+    const Vec3 n = normalize(Vec3(std::cos(t), std::sin(t), 0.25f));
+    const float offset = (kind == 0 ? -0.30f : 0.35f) * brush_radius;
+    s.path.push_back(n * (sphere_radius + offset));
+    s.normals.push_back(n);
+  }
+  return s;
+}
+
+// One stroke per brush shape, rendered and exported, so the shapes can be compared side by side.
+int do_brush_shapes(const std::string& prefix, int resolution) {
+  const BrushShape shapes[5] = {BrushShape::kBall, BrushShape::kBox, BrushShape::kPlate,
+                                BrushShape::kRod, BrushShape::kCone};
+  RenderSettings rs;
+  rs.width = 480;
+  rs.height = 360;
+  std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * rs.width * rs.height);
+  std::printf("%-8s %9s %9s %9s  %s\n", "shape", "tris", "volume", "closed", "stats");
+  bool ok = true;
+  for (int i = 0; i < 5; ++i) {
+    SceneParams p;
+    p.preset = 1;  // sphere
+    p.strokes.push_back(make_arc(0.60f, -0.10f, 1.05f, 10, 0.21f, 0, static_cast<int>(shapes[i]), 0));
+    const auto scene = build_scene(p);
+    const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+    const MeshStats st = analyse(mesh);
+    const std::string name = prefix + brush_shape_name(shapes[i]);
+    ok = ok && write_obj(name + ".obj", mesh);
+    RenderStats render_stats;
+    render_cpu_threaded(*scene, orbit_camera(0.9f, 0.42f, 2.25f), rs, rgb.data(), &render_stats, 6);
+    ok = ok && write_ppm(name + ".ppm", rs.width, rs.height, rgb.data());
+    std::printf("%-8s %9zu %9.5f %9s  bnd=%d nm=%d comps=%d  %s\n", brush_shape_name(shapes[i]),
+                mesh.triangle_count(), st.volume, st.closed ? "yes" : "NO", st.boundary_edges,
+                st.nonmanifold_edges, st.components, (name + ".obj").c_str());
+    ok = ok && st.closed && st.components == 1;
+  }
+  std::printf("brush-shapes: %s\n", ok ? "PASS" : "FAIL");
+  return ok ? 0 : 1;
+}
+
+// Same stroke path, boolean vs clay: shows the difference in feel and in volume.
+int do_clay_demo(const std::string& path, int resolution) {
+  bool ok = true;
+  float volumes[2] = {0, 0};
+  for (int style = 0; style < 2; ++style) {
+    SceneParams p;
+    p.preset = 1;
+    p.strokes.push_back(make_arc(0.60f, -0.10f, 1.05f, 10, 0.21f, 0, 0, style));
+    const auto scene = build_scene(p);
+    const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+    const MeshStats st = analyse(mesh);
+    volumes[style] = st.volume;
+    const std::string name = style == 0 ? (path + ".boolean.obj") : path;
+    ok = ok && write_obj(name, mesh) && st.closed && st.components == 1;
+    RenderSettings rs;
+    rs.width = 480;
+    rs.height = 360;
+    std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * rs.width * rs.height);
+    RenderStats render_stats;
+    render_cpu_threaded(*scene, orbit_camera(0.9f, 0.42f, 2.25f), rs, rgb.data(), &render_stats, 6);
+    ok = ok && write_ppm((style == 0 ? path + ".boolean.ppm" : path + ".clay.ppm"), rs.width,
+                         rs.height, rgb.data());
+    std::printf("%-8s volume %.5f  tris %zu  closed %s  -> %s\n",
+                style == 0 ? "boolean" : "clay", st.volume, mesh.triangle_count(),
+                st.closed ? "yes" : "NO", name.c_str());
+  }
+  const bool pass = ok && volumes[1] > volumes[0];
+  std::printf("clay-demo: %s (clay adds more volume than boolean)\n", pass ? "PASS" : "FAIL");
+  return pass ? 0 : 1;
+}
+
 int do_selftest() {
   int failures = 0;
   auto expect = [&](bool cond, const char* what) {
@@ -394,6 +477,81 @@ int do_selftest() {
            "legacy single-point strokes still load");
   }
 
+  std::printf("selftest: brush shapes + clay (A+C)\n");
+  {
+    // cylinder
+    const Cylinder cyl(0.30f, 0.20f);
+    expect(std::fabs(cyl.eval(Vec3(0.50f, 0.0f, 0.0f)) - 0.20f) < 1e-4f, "cylinder radial distance");
+    expect(std::fabs(cyl.eval(Vec3(0.0f, 0.0f, 0.0f)) + 0.20f) < 1e-4f, "cylinder inside");
+    expect(std::fabs(cyl.eval(Vec3(0.0f, 0.40f, 0.0f)) - 0.20f) < 1e-4f, "cylinder cap distance");
+
+    // round cone with equal radii behaves like a capsule
+    const RoundCone rc(Vec3(0, 0, 0), Vec3(1, 0, 0), 0.10f, 0.10f);
+    expect(std::fabs(rc.eval(Vec3(0.5f, 0.5f, 0.0f)) - 0.40f) < 1e-3f, "round cone = capsule");
+
+    // frame: rotating a box must not change distances, only where they are measured
+    const Vec3 ex(0.7071068f, 0.7071068f, 0.0f);
+    const Vec3 ey(-0.7071068f, 0.7071068f, 0.0f);
+    auto box = std::make_shared<Box>(Vec3(0.25f, 0.25f, 0.25f));
+    const Frame frame(box, Vec3(0.0f, 0.0f, 0.0f), ex, ey, Vec3(0.0f, 0.0f, 1.0f));
+    expect(std::fabs(frame.eval(ex * 0.25f + ey * 0.25f)) < 1e-4f, "frame is isometric");
+    expect(std::fabs(frame.eval(ex * 0.80f) - 0.55f) < 1e-3f, "frame external distance");
+
+    // inflate pushes the surface out where the brush is
+    auto sphere = std::make_shared<Sphere>(0.50f);
+    auto brush = std::make_shared<Capsule>(Vec3(-0.2f, 0.55f, 0.0f), Vec3(0.2f, 0.55f, 0.0f), 0.12f);
+    const Inflate clay(sphere, brush, 0.10f, 0.20f);
+    expect(sphere->eval(Vec3(0.0f, 0.53f, 0.0f)) > 0.0f, "base sphere is outside at y=0.53");
+    expect(clay.eval(Vec3(0.0f, 0.53f, 0.0f)) < 0.0f, "clay pulls that point inside (surface moved out)");
+    expect(clay.lipschitz() > 1.0f, "clay raises the Lipschitz bound");
+    expect(std::fabs(clay.eval(Vec3(0.0f, -0.50f, 0.0f)) - sphere->eval(Vec3(0.0f, -0.50f, 0.0f))) < 1e-3f,
+           "clay leaves the far side untouched");
+
+    // the five shapes must be geometrically distinguishable on the same path
+    float volumes[5] = {0, 0, 0, 0, 0};
+    bool all_closed = true;
+    for (int i = 0; i < 5; ++i) {
+      SceneParams p;
+      p.preset = 1;
+      p.strokes.push_back(make_arc(0.60f, -0.10f, 1.05f, 10, 0.21f, 0, i, 0));
+      const auto scene = build_scene(p);
+      const Mesh mesh = surface_nets(*scene, scene_bounds(p), 96);
+      const MeshStats st = analyse(mesh);
+      volumes[i] = st.volume;
+      all_closed = all_closed && st.closed && st.components == 1;
+    }
+    expect(all_closed, "all five brush shapes stay watertight");
+    expect(std::fabs(volumes[0] - volumes[1]) > 1e-4f, "ball and box strokes differ");
+    expect(std::fabs(volumes[0] - volumes[2]) > 1e-4f, "ball and plate strokes differ");
+    expect(std::fabs(volumes[0] - volumes[3]) > 1e-4f, "ball and rod strokes differ");
+    expect(std::fabs(volumes[0] - volumes[4]) > 1e-4f, "ball and cone strokes differ");
+
+    // clay stroke: same path, different style -> watertight and more volume
+    SceneParams sb;
+    sb.preset = 1;
+    sb.strokes.push_back(make_arc(0.60f, -0.10f, 1.05f, 10, 0.21f, 0, 0, 0));
+    SceneParams sc;
+    sc.preset = 1;
+    sc.strokes.push_back(make_arc(0.60f, -0.10f, 1.05f, 10, 0.21f, 0, 0, 1));
+    const MeshStats mb = analyse(surface_nets(*build_scene(sb), scene_bounds(sb), 80));
+    const MeshStats mc = analyse(surface_nets(*build_scene(sc), scene_bounds(sc), 80));
+    expect(mc.closed && mc.components == 1, "clay stroke stays watertight");
+    expect(mc.volume > mb.volume, "clay adds more volume than the boolean stroke");
+    expect(sc.clay_count() == 1 && sb.clay_count() == 0, "clay counter");
+
+    // JSON v4 keeps shape/style/normals; v3 files (no shape) still load
+    SceneParams doc = sc;
+    doc.strokes[0].normals.clear();
+    SceneParams reloaded;
+    expect(scene_from_json(scene_to_json(doc), &reloaded), "scene with shape/style parses");
+    expect(reloaded.strokes[0].shape == doc.strokes[0].shape, "shape round trips");
+    expect(reloaded.strokes[0].style == doc.strokes[0].style, "style round trips");
+    const std::string v3 = "{\"version\":3,\"mode\":1,\"strokes\":[{\"kind\":0,\"radius\":0.1,\"blend\":0.05,\"path\":[[0,0,0],[0.1,0,0]]}]}";
+    SceneParams old;
+    expect(scene_from_json(v3, &old) && old.strokes.size() == 1 && old.strokes[0].shape == 0,
+           "v3 strokes load with default shape/style");
+  }
+
   std::printf("selftest: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
   return failures == 0 ? 0 : 1;
 }
@@ -474,6 +632,17 @@ int main(int argc, char** argv) {
     const int w = args.size() > 3 ? std::atoi(args[2].c_str()) : 480;
     const int h = args.size() > 3 ? std::atoi(args[3].c_str()) : 360;
     return do_stages(prefix, w, h);
+  }
+
+  if (args[0] == "brush-shapes") {
+    const std::string prefix = args.size() > 1 ? args[1] : "brush_";
+    const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
+    return do_brush_shapes(prefix, res);
+  }
+  if (args[0] == "clay-demo") {
+    const std::string path = args.size() > 1 ? args[1] : "clay.obj";
+    const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
+    return do_clay_demo(path, res);
   }
 
   if (args[0] == "selftest") return do_selftest();

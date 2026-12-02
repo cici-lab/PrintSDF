@@ -8,13 +8,15 @@ namespace printsdf {
 
 struct StrokeBuildOptions {
   int kind = 0;                 // 0 add, 1 carve
+  int shape = 0;                // BrushShape
+  int style = 0;                // BrushStyle
   float radius = 0.14f;
   float blend = 0.06f;
-  float spacing_factor = 0.35f; // sample when the cursor moved this * radius
-  std::size_t max_points = 64;
+  float spacing_factor = 0.0f;  // 0 = pick automatically from the shape
+  std::size_t max_points = 96;
 };
 
-// Turns a drag (a sequence of surface hits) into ONE stroke with a sampled path.
+// Turns a drag (a sequence of surface hits) into ONE stroke with a sampled path and normals.
 // Kept in the core library so the spacing / one-object-per-drag behaviour is testable
 // without a window.
 class StrokeBuilder {

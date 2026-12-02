@@ -42,6 +42,8 @@ struct AppState {
   float distance = 3.1f;
 
   Tool tool = Tool::kBuild;
+  int brush_shape = 0;   // BrushShape
+  int brush_style = 0;   // BrushStyle
   float brush_radius = 0.14f;
   float brush_strength = 0.06f;   // blend width
 
@@ -170,9 +172,10 @@ void draw_hud(HDC dc, const AppState& app) {
 
   SetTextColor(dc, RGB(235, 240, 248));
   if (sculpt_active(app)) {
-    std::snprintf(line, sizeof(line), "SCULPT   brush %s   r %.2f   strength %.2f",
-                  app.tool == Tool::kBuild ? "Build(1)" : "Carve(2)", app.brush_radius,
-                  app.brush_strength);
+    std::snprintf(line, sizeof(line), "SCULPT   %s   shape %s(3)   feel %s(4)   r %.2f",
+                  app.tool == Tool::kBuild ? "Build(1)" : "Carve(2)",
+                  brush_shape_name(static_cast<BrushShape>(app.brush_shape)),
+                  brush_style_name(static_cast<BrushStyle>(app.brush_style)), app.brush_radius);
   } else {
     std::snprintf(line, sizeof(line), "ORBIT    (Tab = sculpt)   preset %d/6: %s", app.params.preset,
                   app.params.preset >= 1
@@ -200,7 +203,7 @@ void draw_hud(HDC dc, const AppState& app) {
     SetTextColor(dc, RGB(200, 210, 225));
     const char* help[] = {
         "Tab: sculpt mode     LMB drag: paint     RMB/MMB drag: orbit     wheel: zoom",
-        "1 Build   2 Carve   Ctrl invert   [ ] radius   , . strength   Z undo   Ctrl+Y redo",
+        "1 Build  2 Carve  3 shape  4 feel   Ctrl invert  [ ] size  , . strength  Z undo",
         "arrows orbit   PgUp/PgDn zoom   E export   S save   O reload   H hide   Esc quit",
     };
     int y = kRenderHeight - 66;
@@ -233,6 +236,8 @@ void begin_stroke(AppState& app, int px, int py) {
   StrokeBuildOptions opts;
   opts.kind = (app.tool == Tool::kCarve ? 1 : 0);
   if (ctrl_down()) opts.kind = 1 - opts.kind;
+  opts.shape = app.brush_shape;
+  opts.style = app.brush_style;
   opts.radius = app.brush_radius;
   opts.blend = app.brush_strength;
   app.builder.begin(p, n, opts);
@@ -277,6 +282,8 @@ void debug_stroke(AppState& app) {
   StrokeBuildOptions opts;
   opts.kind = (app.tool == Tool::kCarve ? 1 : 0);
   if (ctrl_down()) opts.kind = 1 - opts.kind;
+  opts.shape = app.brush_shape;
+  opts.style = app.brush_style;
   opts.radius = app.brush_radius;
   opts.blend = app.brush_strength;
   opts.spacing_factor = 0.30f;
@@ -319,9 +326,26 @@ void on_key(AppState& app, WPARAM key) {
 
   // digits are mode dependent: presets in ORBIT, brushes in SCULPT
   if (key >= '1' && key <= '6') {
-    if (sculpt && key <= '2') {
-      app.tool = (key == '1') ? Tool::kBuild : Tool::kCarve;
-      set_action(app, app.tool == Tool::kBuild ? "brush: Build" : "brush: Carve");
+    if (sculpt && key <= '4') {
+      if (key == '1') {
+        app.tool = Tool::kBuild;
+        set_action(app, "brush: Build");
+      } else if (key == '2') {
+        app.tool = Tool::kCarve;
+        set_action(app, "brush: Carve");
+      } else if (key == '3') {
+        app.brush_shape = (app.brush_shape + 1) % static_cast<int>(BrushShape::kCount);
+        char b[96];
+        std::snprintf(b, sizeof(b), "shape: %s",
+                      brush_shape_name(static_cast<BrushShape>(app.brush_shape)));
+        set_action(app, b);
+      } else {
+        app.brush_style = (app.brush_style + 1) % static_cast<int>(BrushStyle::kCount);
+        char b[96];
+        std::snprintf(b, sizeof(b), "feel: %s",
+                      brush_style_name(static_cast<BrushStyle>(app.brush_style)));
+        set_action(app, b);
+      }
     } else if (!sculpt) {
       p.preset = static_cast<int>(key - '0');
       char buf[96];

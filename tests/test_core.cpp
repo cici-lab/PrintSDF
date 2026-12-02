@@ -205,6 +205,96 @@ int main() {
     check(accepted2 == 8, "sparse drag keeps every point");
   }
 
+  // ---- brush primitives: cylinder, round cone, frame
+  {
+    const Cylinder cyl(0.30f, 0.20f);
+    nearly(cyl.eval(Vec3(0.50f, 0.0f, 0.0f)), 0.20f, 1e-4f, "cylinder radial distance");
+    nearly(cyl.eval(Vec3(0.0f, 0.0f, 0.0f)), -0.20f, 1e-4f, "cylinder inside");
+    nearly(cyl.eval(Vec3(0.0f, 0.40f, 0.0f)), 0.20f, 1e-4f, "cylinder cap distance");
+
+    const RoundCone rc(Vec3(0, 0, 0), Vec3(1, 0, 0), 0.10f, 0.10f);
+    nearly(rc.eval(Vec3(0.5f, 0.5f, 0.0f)), 0.40f, 1e-3f, "round cone with equal radii = capsule");
+    const RoundCone spike(Vec3(0, 0, 0), Vec3(1, 0, 0), 0.20f, 0.02f);
+    check(spike.eval(Vec3(0.0f, 0.30f, 0.0f)) > 0.05f, "tapered cone is thinner near the tip");
+
+    const Vec3 ex(0.7071068f, 0.7071068f, 0.0f);
+    const Vec3 ey(-0.7071068f, 0.7071068f, 0.0f);
+    auto box = std::make_shared<Box>(Vec3(0.25f, 0.25f, 0.25f));
+    const Frame frame(box, Vec3(0.0f, 0.0f, 0.0f), ex, ey, Vec3(0.0f, 0.0f, 1.0f));
+    nearly(frame.eval(ex * 0.25f + ey * 0.25f), 0.0f, 1e-4f, "frame maps corners exactly");
+    nearly(frame.eval(ex * 0.80f), 0.55f, 1e-3f, "frame external distance");
+    nearly(length(frame.grad(ex * 0.80f)), 1.0f, 5e-2f, "frame gradient stays unit");
+    const Aabb fb = frame.aabb();
+    check(fb.valid() && fb.hi.x > 0.3f, "frame aabb is the rotated box");
+
+    auto sphere = std::make_shared<Sphere>(0.50f);
+    auto brush = std::make_shared<Capsule>(Vec3(-0.2f, 0.55f, 0.0f), Vec3(0.2f, 0.55f, 0.0f), 0.12f);
+    const Inflate clay(sphere, brush, 0.10f, 0.20f);
+    check(sphere->eval(Vec3(0.0f, 0.53f, 0.0f)) > 0.0f, "base sphere is outside at y=0.53");
+    check(clay.eval(Vec3(0.0f, 0.53f, 0.0f)) < 0.0f, "clay moves the surface outward");
+    nearly(clay.eval(Vec3(0.0f, -0.50f, 0.0f)), sphere->eval(Vec3(0.0f, -0.50f, 0.0f)), 1e-3f,
+           "clay leaves the far side untouched");
+    check(clay.lipschitz() > 1.0f, "clay raises the lipschitz bound");
+  }
+
+  // ---- five brush shapes are distinguishable, and clay differs from boolean
+  {
+    auto arc = [](int shape, int style) {
+      Stroke s;
+      s.kind = 0;
+      s.shape = shape;
+      s.style = style;
+      s.radius = 0.14f;
+      s.blend = 0.05f;
+      for (int i = 0; i < 10; ++i) {
+        const float t = -0.10f + 1.15f * static_cast<float>(i) / 9.0f;
+        const Vec3 n = normalize(Vec3(std::cos(t), std::sin(t), 0.25f));
+        s.path.push_back(n * (0.60f - 0.30f * s.radius));
+        s.normals.push_back(n);
+      }
+      return s;
+    };
+
+    float volumes[5] = {0, 0, 0, 0, 0};
+    bool all_closed = true;
+    for (int shape = 0; shape < 5; ++shape) {
+      SceneParams p;
+      p.preset = 1;
+      p.strokes.push_back(arc(shape, 0));
+      const Mesh mesh = surface_nets(*build_scene(p), scene_bounds(p), 72);
+      const MeshStats st = analyse(mesh);
+      volumes[shape] = st.volume;
+      all_closed = all_closed && st.closed && st.components == 1;
+    }
+    check(all_closed, "five brush shapes stay watertight");
+    check(std::fabs(volumes[0] - volumes[1]) > 1e-4f, "ball vs box stroke differ");
+    check(std::fabs(volumes[0] - volumes[2]) > 1e-4f, "ball vs plate stroke differ");
+    check(std::fabs(volumes[0] - volumes[3]) > 1e-4f, "ball vs rod stroke differ");
+    check(std::fabs(volumes[0] - volumes[4]) > 1e-4f, "ball vs cone stroke differ");
+
+    SceneParams sb;
+    sb.preset = 1;
+    sb.strokes.push_back(arc(0, 0));
+    SceneParams sc;
+    sc.preset = 1;
+    sc.strokes.push_back(arc(0, 1));
+    const MeshStats mb = analyse(surface_nets(*build_scene(sb), scene_bounds(sb), 72));
+    const MeshStats mc = analyse(surface_nets(*build_scene(sc), scene_bounds(sc), 72));
+    check(mc.closed && mc.components == 1, "clay stroke watertight");
+    check(mc.volume > mb.volume, "clay adds more volume than boolean");
+    check(sc.clay_count() == 1 && sb.clay_count() == 0, "clay counter");
+
+    SceneParams reloaded;
+    check(scene_from_json(scene_to_json(sc), &reloaded), "shape/style json parses");
+    check(reloaded.strokes[0].shape == 0 && reloaded.strokes[0].style == 1, "shape and style round trip");
+    check(reloaded.strokes[0].normals.size() == sc.strokes[0].normals.size(), "normals round trip");
+    const std::string v3 =
+        "{\"version\":3,\"mode\":1,\"strokes\":[{\"kind\":0,\"radius\":0.1,\"blend\":0.05,\"path\":[[0,0,0],[0.1,0,0]]}]}";
+    SceneParams old;
+    check(scene_from_json(v3, &old) && old.strokes.size() == 1 && old.strokes[0].shape == 0,
+          "v3 strokes get default shape/style");
+  }
+
   // ---- json
   {
     const auto scene = std::make_shared<SmoothUnion>(

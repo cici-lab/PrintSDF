@@ -109,3 +109,56 @@
 
 不是。**球是"圆截面"的特例**；成熟工具把笔刷拆成"截面形状 + 轮廓 + 操作符 + 路径"四件事分别换。
 我们现在只固定了"圆截面 + 硬球 + 加/减"，所以看起来只能加球——补上截面形状和黏土位移，手感就会接近 Modeler / MagicaCSG 的基础雕刻。
+
+---
+
+## 已实现：A（形状）+ C（黏土）
+
+图：[docs/brush-shapes.png](brush-shapes.png)（同一次拖动，五种截面 + 布尔/黏土对比）
+
+### 新增图元与算子
+
+| 名字 | 作用 | 备注 |
+|---|---|---|
+| `Cylinder` | 圆柱/圆盘 | 解析距离 + 解析梯度 |
+| `RoundCone` | 锥形胶囊（尖端） | 等半径时退化为胶囊 |
+| `Frame` | 定向基（3×3 + 平移） | 旋转是等距变换，Lipschitz 不变 |
+| `Round` | 球面偏移（圆角） | `d - r`，精确且仍 1-Lipschitz |
+| `Inflate` | 黏土笔刷 | `f' = f - amount·max(0, 1-|brush|/falloff)`，Lipschitz 变为 `K + |amount|/falloff` |
+
+### 五种笔刷形状（`3` 键循环）
+
+| # | 形状 | 几何 | 实测体积（同一次拖动） |
+|---|---|---|---|
+| 1 | ball | 胶囊链（圆截面） | 0.9536 |
+| 2 | box | 圆角方条（每段一个定向盒 + 平滑焊接） | 0.9687 |
+| 3 | plate | 扁带（厚度 0.36R，宽度 1.5R） | 0.9107 |
+| 4 | rod | 细方条（截面 0.36R×0.36R） | 0.9060 |
+| 5 | cone | 锥形（末端收到 35%） | 0.9260 |
+
+五种全部 `watertight, non-manifold 0, 1 component`（96³）。
+
+### 两种手感（`4` 键切换）
+
+| 手感 | 实现 | 实测体积 |
+|---|---|---|
+| boolean | 平滑并集（P1 的做法） | 0.9536 |
+| clay | 沿法线把表面推出去 | 1.0075 |
+
+### 踩过的坑（值得写进报告）
+
+1. **每点一个印章 → 非流形边**：定向盒子沿路径密集重叠时，相邻表面以极浅角度相交，
+   对偶网格（一个体素一个顶点）无法表示 → `non-manifold edges`。
+   改法：**每段路径一个盒子**（端对端重叠）+ 小 `smooth union` 焊接 + 盒角 `Round` 0.22R。
+2. **平面与曲面相切**：方条的平面与球面相切处也产生非流形；
+   改法：非圆笔刷与底座的融合宽度至少 `0.18R`。
+3. 这两条都是"自动检查"抓出来的：`brush-shapes` 命令会把五种形状的水密性打成一张表。
+
+### 验证命令
+
+```
+printsdf_tests.exe                  -> 112 checks, 0 failures
+printsdf_cli selftest               -> brush shapes + clay 段全 ok，PASS (0 failures)
+printsdf_cli brush-shapes brush_ 96 -> 五种形状 watertight 表格 + 5 张 obj/ppm
+printsdf_cli clay-demo clay.obj 96  -> boolean 0.9536 vs clay 1.0075，PASS
+```

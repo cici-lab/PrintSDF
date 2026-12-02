@@ -12,7 +12,13 @@ Vec3 StrokeBuilder::offset_point(const Vec3& p, const Vec3& n) const {
 }
 
 float StrokeBuilder::spacing() const {
-  return (std::max)(0.01f, options_.spacing_factor * stroke_.radius);
+  float factor = options_.spacing_factor;
+  if (factor <= 0.0f) {
+    // Round sweeps can be spaced out; faceted/oriented stamps need to overlap more.
+    const BrushShape shape = static_cast<BrushShape>(stroke_.shape);
+    factor = (shape == BrushShape::kBall || shape == BrushShape::kCone) ? 0.35f : 0.22f;
+  }
+  return (std::max)(0.01f, factor * stroke_.radius);
 }
 
 void StrokeBuilder::begin(const Vec3& surface_point, const Vec3& normal,
@@ -20,10 +26,14 @@ void StrokeBuilder::begin(const Vec3& surface_point, const Vec3& normal,
   options_ = options;
   stroke_ = Stroke{};
   stroke_.kind = options.kind;
+  stroke_.shape = options.shape;
+  stroke_.style = options.style;
   stroke_.radius = options.radius;
   stroke_.blend = options.blend;
   stroke_.path.clear();
+  stroke_.normals.clear();
   stroke_.path.push_back(offset_point(surface_point, normal));
+  stroke_.normals.push_back(normalize(normal));
   rejected_ = 0;
   active_ = true;
 }
@@ -34,6 +44,7 @@ bool StrokeBuilder::add(const Vec3& surface_point, const Vec3& normal) {
   const Vec3 candidate = offset_point(surface_point, normal);
   if (length(candidate - stroke_.path.back()) < spacing()) { ++rejected_; return false; }
   stroke_.path.push_back(candidate);
+  stroke_.normals.push_back(normalize(normal));
   return true;
 }
 

@@ -21,13 +21,35 @@ const char* preset_name(Preset preset);
 NodePtr build_preset(Preset preset);
 Aabb preset_bounds(Preset preset);
 
-// One sculpting stroke: a path (polyline) swept with a ball of the given radius.
-// A drag therefore becomes ONE stroke object, not a pile of separate stamps.
+// Brush cross-section. A ball is just the circular case: everything is swept along the stroke path.
+enum class BrushShape {
+  kBall = 0,   // capsule chain (round)
+  kBox,        // oriented cubes -> square rod
+  kPlate,      // flat oriented slab -> chisel / ribbon
+  kRod,        // thin square rod -> fine grooves / details
+  kCone,       // tapered round cone chain -> horn / spike
+  kCount
+};
+
+const char* brush_shape_name(BrushShape shape);
+
+// How the brush combines with the model.
+enum class BrushStyle {
+  kBoolean = 0,  // smooth union / smooth subtraction (what P1 did)
+  kClay,         // inflate/deflate along the normal: f' = f - amount * weight
+  kCount
+};
+
+const char* brush_style_name(BrushStyle style);
+
 struct Stroke {
-  int kind = 0;                    // 0 = add (smooth union), 1 = carve (smooth subtraction)
+  int kind = 0;                 // 0 add, 1 carve
+  int shape = 0;                // BrushShape
+  int style = 0;                // BrushStyle
   float radius = 0.12f;
   float blend = 0.05f;
-  std::vector<Vec3> path;          // >= 1 point; consecutive points become capsule segments
+  std::vector<Vec3> path;       // >= 1 point; consecutive points become segments
+  std::vector<Vec3> normals;    // optional per-point surface normals (orient non-round shapes)
 };
 
 struct SceneParams {
@@ -43,6 +65,7 @@ struct SceneParams {
   std::size_t add_count() const;
   std::size_t carve_count() const;
   std::size_t segment_count() const;
+  std::size_t clay_count() const;
 };
 
 NodePtr build_base(const SceneParams& params);
