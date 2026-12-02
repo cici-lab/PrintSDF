@@ -55,10 +55,11 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The interactive viewer is optional and pulls GLFW/ImGui on first configure:
+The interactive viewer is optional. It is plain Win32 + GDI on Windows (no GLFW, no ImGui, no
+third-party download), so it builds offline:
 
-```bash
-cmake -B build-viewer -DPRINTSDF_BUILD_VIEWER=ON
+```powershell
+cmake -B build -DPRINTSDF_BUILD_VIEWER=ON
 ```
 
 ## Run
@@ -70,6 +71,52 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release -DPRINTSDF_BUILD_VIEWER=ON
 cmake --build build
 ./build/printsdf_viewer
 ```
+
+### Quick start: how to use this SDF tool (5 minutes)
+
+`printsdf_viewer` is a self-contained sculpting tool: one window, one binary, no dependencies.
+
+```powershell
+cmake -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DPRINTSDF_BUILD_VIEWER=ON
+cmake --build build
+.\build\printsdf_viewer.exe
+```
+
+**1. Pick a base.** The window opens in ORBIT mode. Press `1`..`6` to start from one of the six
+showcase models (sphere, box, dumbbell, cup, thin shell, bridge), or `0` for the parametric base.
+
+**2. Enter sculpt mode.** Press `Tab` (or hold `Space`). The first HUD line turns into
+`SCULPT  Build(1)  shape ball(3)  feel boolean(4)  r 0.14`.
+
+**3. Sculpt.** Hold the **left mouse button and drag across the model**. You are drawing a
+*continuous stroke*: the HUD counts `drawing: N points` while you drag, and on release it says
+`stroke committed: N points -> 1 object`. A dotted circle cursor means the ray missed the surface
+(no stroke there); a solid circle means you will carve/add material right there.
+
+**4. Change the brush.** `1` = build (add material), `2` = carve (remove), `3` = cycle the
+cross-section (ball, box, plate, rod, cone), `4` = cycle the feel (boolean weld vs clay inflate),
+`[` `]` = size, `,` `.` = softness. Hold `Ctrl` while drawing to invert the brush.
+
+**5. Move around.** Right-drag (or middle-drag) orbits **without leaving sculpt mode**; the mouse
+wheel zooms; arrow keys orbit; PageUp/PageDown zoom.
+
+**6. Undo, save, export.** `Z` undo, `Ctrl+Y` redo, `X` clear all strokes, `S` save `scene.json`,
+`O` reload it, `E` export `out.obj` + `out.stl` (the HUD reports triangles, `closed=yes` and the
+volume). Drop `out.obj` into any mesh viewer and `out.stl` into a slicer.
+
+### 如何使用（中文速查）
+
+1. **启动**：双击 `build/printsdf_viewer.exe`（或命令行运行）。
+2. **选底座**：`1`–`6` 六个示例模型，`0` 自定义底座。
+3. **进雕刻**：按 `Tab`（或按住 `Space` 临时进入）。HUD 第一行变成 `SCULPT ...`。
+4. **捏**：**按住左键在模型上拖动** = 一条连续笔画；拖动时 HUD 显示 `drawing: N points`，
+   松手提示 `stroke committed: N points -> 1 object`。圆圈光标实线=会落在表面，虚线=没命中。
+5. **换笔刷**：`1` 加料 / `2` 挖料 / `3` 换截面（球→方→扁→细条→锥）/ `4` 换手感（块状/黏土）；
+   `[` `]` 改大小，`,` `.` 改软硬；按住 `Ctrl` 反向。
+6. **转视角**：右键或中键拖动（雕刻模式下也能转），滚轮缩放，方向键微调。
+7. **撤销/保存/导出**：`Z` 撤销、`Ctrl+Y` 重做、`X` 清空、`S` 存 `scene.json`、`O` 读回、
+   `E` 导出 `out.obj` + `out.stl`（HUD 会报三角形数、`closed=yes`、体积）。
+8. 详细图文教程：`docs/sculpt-tutorial.zh.md`；笔刷形状说明：`docs/sculpt-brush-shapes.zh.md`。
 
 **Viewer controls**
 
@@ -104,6 +151,25 @@ Two modes: **ORBIT** (default) and **SCULPT** (`Tab`, or hold `Space`).
 ./build/printsdf_cli load scene.json       # read it back
 ./build/printsdf_cli selftest              # save -> load -> render -> export round trip
 ```
+
+## Verify the build
+
+```bash
+./build/printsdf_tests          # 112 checks, "ALL TESTS PASSED"
+./build/printsdf_cli selftest   # six-model gallery + strokes + brush shapes + clay -> "PASS (0 failures)"
+./build/printsdf_cli stroke-sim out.obj 96      # one drag -> one stroke, watertight
+./build/printsdf_cli brush-shapes brush_ 96     # five cross-sections, all watertight
+./build/printsdf_cli clay-demo clay.obj 96      # boolean vs clay volume
+./build/printsdf_cli shape-plaque p.ppm p.obj 128   # five cross-sections on one plaque
+./build/printsdf_cli feel-plaque  p.ppm p.obj 128   # boolean vs clay on one plaque
+```
+
+Expected highlights: `112 checks, 0 failures`; `selftest: PASS (0 failures)`; every exported preset
+and stroke `boundary 0, non-manifold 0, closed yes`; brush-shape volumes
+ball 0.9536 / box 0.9687 / plate 0.9107 / rod 0.9060 / cone 0.9260; clay 1.0075 vs boolean 0.9536.
+
+Figures: `docs/presets-grid.png` (six models), `docs/sculpt-tutorial.png` (four sculpting steps),
+`docs/brush-shapes.png` (five brush cross-sections and the two feels).
 
 ## Layout
 
