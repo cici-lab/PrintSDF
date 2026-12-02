@@ -220,6 +220,44 @@ NodePtr build_stroke_node(const Stroke& s) {
   if (shape == BrushShape::kPlate) { thickness = 0.18f; width = 0.75f; }
   if (shape == BrushShape::kRod) { thickness = 0.18f; width = 0.18f; }
 
+  // If the stroke is almost straight, sweep it with a single box: many short overlapping boxes leave
+  // a visible ripple on the surface, and a straight drag is the common case.
+  {
+    const Vec3 first = s.path.front();
+    const Vec3 last = s.path.back();
+    const float span = length(last - first);
+    if (span > 1e-4f) {
+      const Vec3 dir = (last - first) * (1.0f / span);
+      float max_dev = 0.0f;
+      for (const Vec3& q : s.path) {
+        const Vec3 d = q - first;
+        max_dev = (std::max)(max_dev, length(d - dir * dot(d, dir)));
+      }
+      if (max_dev < 0.30f * s.radius) {
+        Vec3 n(0, 1, 0);
+        if (s.normals.size() == s.path.size()) {
+          Vec3 acc(0, 0, 0);
+          for (const Vec3& q : s.normals) acc = acc + q;
+          if (length(acc) > 1e-5f) n = normalize(acc);
+        } else if (length(first + last) > 1e-5f) {
+          n = normalize(first + last);
+        }
+        Vec3 y = n - dir * dot(n, dir);
+        if (length(y) < 1e-4f) {
+          y = cross(dir, Vec3(0, 1, 0));
+          if (length(y) < 1e-4f) y = cross(dir, Vec3(1, 0, 0));
+        }
+        y = normalize(y);
+        const Vec3 z = cross(dir, y);
+        const float round_r = (shape == BrushShape::kBox) ? 0.22f * s.radius : 0.0f;
+        NodePtr local = std::make_shared<Box>(
+            Vec3(0.5f * span + 0.45f * s.radius, thickness * s.radius, width * s.radius));
+        if (round_r > 0.0f) local = std::make_shared<Round>(local, round_r);
+        return std::make_shared<Frame>(local, (first + last) * 0.5f, dir, y, z);
+      }
+    }
+  }
+
   std::vector<NodePtr> pieces;
   pieces.reserve(s.path.size() - 1);
   for (std::size_t i = 0; i + 1 < s.path.size(); ++i) {

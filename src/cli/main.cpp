@@ -340,6 +340,100 @@ int do_clay_demo(const std::string& path, int resolution) {
   return pass ? 0 : 1;
 }
 
+// A test plaque: five parallel straight strokes on the front face of a box, one per brush shape,
+// so the cross-sections can be compared directly.
+int do_shape_plaque(const std::string& ppm_path, const std::string& obj_path, int resolution) {
+  SceneParams p;
+  p.preset = 2;  // box preset: half extents (0.50, 0.35, 0.40)
+  const float front = 0.40f;
+  const int shapes = 5;
+  float row_y[5] = {0.20f, 0.10f, 0.0f, -0.10f, -0.20f};
+  for (int i = 0; i < shapes; ++i) {
+    Stroke s;
+    s.kind = 0;
+    s.shape = i;
+    s.style = 0;
+    s.radius = 0.075f;
+    s.blend = 0.02f;
+    for (int k = 0; k <= 8; ++k) {
+      const float t = -0.28f + 0.56f * static_cast<float>(k) / 8.0f;
+      s.path.push_back(Vec3(t, row_y[i], front - 0.30f * s.radius));
+      s.normals.push_back(Vec3(0.0f, 0.0f, 1.0f));
+    }
+    p.strokes.push_back(s);
+  }
+
+  const auto scene = build_scene(p);
+  RenderSettings rs;
+  rs.width = 760;
+  rs.height = 460;
+  std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * rs.width * rs.height);
+  Camera cam;
+  cam.eye = Vec3(0.62f, 0.46f, 1.62f);
+  cam.target = Vec3(0.0f, 0.0f, 0.0f);
+  cam.up = Vec3(0.0f, 1.0f, 0.0f);
+  RenderStats stats;
+  render_cpu_threaded(*scene, cam, rs, rgb.data(), &stats, 6);
+  bool ok = write_ppm(ppm_path, rs.width, rs.height, rgb.data());
+
+  const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+  const MeshStats ms = analyse(mesh);
+  ok = ok && write_obj(obj_path, mesh);
+  std::printf("shape-plaque -> %s  (%dx%d), %s\n", ppm_path.c_str(), rs.width, rs.height,
+              obj_path.c_str());
+  std::printf("  strokes %zu  volumes/segments: %zu   tris %zu  bnd %d  nm %d  comps %d  closed %s\n",
+              p.strokes.size(), p.segment_count(), mesh.triangle_count(), ms.boundary_edges,
+              ms.nonmanifold_edges, ms.components, ms.closed ? "yes" : "NO");
+  std::printf("  shape-plaque: %s\n", (ok && ms.closed) ? "PASS" : "FAIL");
+  return (ok && ms.closed) ? 0 : 1;
+}
+
+// Same plaque but two strokes: boolean vs clay, to compare the feel.
+int do_feel_plaque(const std::string& ppm_path, const std::string& obj_path, int resolution) {
+  SceneParams p;
+  p.preset = 2;
+  const float front = 0.40f;
+  for (int style = 0; style < 2; ++style) {
+    Stroke s;
+    s.kind = 0;
+    s.shape = 0;
+    s.style = style;
+    s.radius = 0.085f;
+    s.blend = 0.05f;
+    const float y = (style == 0) ? 0.11f : -0.11f;
+    for (int k = 0; k <= 8; ++k) {
+      const float t = -0.28f + 0.56f * static_cast<float>(k) / 8.0f;
+      s.path.push_back(Vec3(t, y, front - 0.30f * s.radius));
+      s.normals.push_back(Vec3(0.0f, 0.0f, 1.0f));
+    }
+    p.strokes.push_back(s);
+  }
+
+  const auto scene = build_scene(p);
+  RenderSettings rs;
+  rs.width = 760;
+  rs.height = 460;
+  std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * rs.width * rs.height);
+  Camera cam;
+  cam.eye = Vec3(0.62f, 0.46f, 1.62f);
+  cam.target = Vec3(0.0f, 0.0f, 0.0f);
+  cam.up = Vec3(0.0f, 1.0f, 0.0f);
+  RenderStats stats;
+  render_cpu_threaded(*scene, cam, rs, rgb.data(), &stats, 6);
+  bool ok = write_ppm(ppm_path, rs.width, rs.height, rgb.data());
+
+  const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+  const MeshStats ms = analyse(mesh);
+  ok = ok && write_obj(obj_path, mesh);
+  std::printf("feel-plaque -> %s  (%dx%d), %s\n", ppm_path.c_str(), rs.width, rs.height,
+              obj_path.c_str());
+  std::printf("  volume %0.5f  tris %zu  bnd %d  nm %d  comps %d  closed %s\n", ms.volume,
+              mesh.triangle_count(), ms.boundary_edges, ms.nonmanifold_edges, ms.components,
+              ms.closed ? "yes" : "NO");
+  std::printf("  feel-plaque: %s\n", (ok && ms.closed) ? "PASS" : "FAIL");
+  return (ok && ms.closed) ? 0 : 1;
+}
+
 int do_selftest() {
   int failures = 0;
   auto expect = [&](bool cond, const char* what) {
@@ -643,6 +737,17 @@ int main(int argc, char** argv) {
     const std::string path = args.size() > 1 ? args[1] : "clay.obj";
     const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
     return do_clay_demo(path, res);
+  }
+
+  if (args[0] == "shape-plaque") {
+    const int res = args.size() > 3 ? std::atoi(args[3].c_str()) : 128;
+    return do_shape_plaque(args.size() > 1 ? args[1] : "shape_plaque.ppm",
+                           args.size() > 2 ? args[2] : "shape_plaque.obj", res);
+  }
+  if (args[0] == "feel-plaque") {
+    const int res = args.size() > 3 ? std::atoi(args[3].c_str()) : 128;
+    return do_feel_plaque(args.size() > 1 ? args[1] : "feel_plaque.ppm",
+                          args.size() > 2 ? args[2] : "feel_plaque.obj", res);
   }
 
   if (args[0] == "selftest") return do_selftest();
