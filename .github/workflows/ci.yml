@@ -13,10 +13,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
       - name: Build
         run: cmake --build build --config Release
-      - name: Test
-        run: ctest --test-dir build --output-on-failure -C Release
+
+      - name: Unit tests + CLI selftest
+        run: ctest --test-dir build --output-on-failure -C Release --no-tests=error

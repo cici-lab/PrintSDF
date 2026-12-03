@@ -119,31 +119,6 @@ Vec3 read_vec3(const JValue* v, const Vec3& fallback) {
               static_cast<float>(v->array[2].number_or(0.0)));
 }
 
-// Orthonormal frame at path point i: y = surface normal, x = path tangent.
-struct Basis {
-  Vec3 x, y, z;
-};
-
-Basis basis_at(const Stroke& s, std::size_t i) {
-  Basis b;
-  if (s.normals.size() == s.path.size() && length(s.normals[i]) > 1e-5f) {
-    b.y = normalize(s.normals[i]);
-  } else {
-    b.y = length(s.path[i]) > 1e-5f ? normalize(s.path[i]) : Vec3(0, 1, 0);
-  }
-  Vec3 tangent;
-  if (i + 1 < s.path.size()) tangent = s.path[i + 1] - s.path[i];
-  else if (i > 0) tangent = s.path[i] - s.path[i - 1];
-  tangent = tangent - b.y * dot(tangent, b.y);
-  if (length(tangent) < 1e-5f) {
-    tangent = cross(b.y, Vec3(1, 0, 0));
-    if (length(tangent) < 1e-5f) tangent = cross(b.y, Vec3(0, 0, 1));
-  }
-  b.x = normalize(tangent);
-  b.z = cross(b.x, b.y);
-  return b;
-}
-
 NodePtr balanced_union(const std::vector<NodePtr>& input) {
   if (input.empty()) return nullptr;
   if (input.size() == 1) return input.front();

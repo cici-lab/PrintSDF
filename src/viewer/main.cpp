@@ -13,6 +13,9 @@
 #include <string>
 #include <vector>
 
+// windows.h defines min/max as macros unless NOMINMAX is set; that breaks every std::max below.
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
 
