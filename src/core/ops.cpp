@@ -108,6 +108,24 @@ void SmoothSubtraction::write_json(std::ostream& os) const {
   os << "}";
 }
 
+float SmoothIntersection::eval(const Vec3& p) const {
+  return smooth_max(a_->eval(p), b_->eval(p), k_);
+}
+
+Aabb SmoothIntersection::aabb() const {
+  const Aabb a = a_->aabb();
+  const Aabb b = b_->aabb();
+  return {vmax(a.lo, b.lo), vmin(a.hi, b.hi)};
+}
+
+void SmoothIntersection::write_json(std::ostream& os) const {
+  os << "{\"type\":\"smooth_intersection\",\"k\":" << k_ << ",\"a\":";
+  a_->write_json(os);
+  os << ",\"b\":";
+  b_->write_json(os);
+  os << "}";
+}
+
 float SmoothUnion::eval(const Vec3& p) const { return smooth_min(a_->eval(p), b_->eval(p), k_); }
 
 Aabb SmoothUnion::aabb() const {
@@ -149,22 +167,48 @@ void Frame::write_json(std::ostream& os) const {
   os << "}";
 }
 
+void Slab::write_json(std::ostream& os) const {
+  os << "{\"type\":\"slab\",\"normal\":[" << n_.x << "," << n_.y << "," << n_.z
+     << "],\"d0\":" << d0_ << ",\"d1\":" << d1_ << "}";
+}
+
 void Round::write_json(std::ostream& os) const {
   os << "{\"type\":\"round\",\"radius\":" << radius_ << ",\"child\":";
   child_->write_json(os);
   os << "}";
 }
 
+// Every profile has zero slope at t = 0: a sharp crest leaves two surface sheets in one voxel,
+// which the dual-grid mesher cannot represent (it showed up as non-watertight meshes).
+float Inflate::profile_weight(float t) const {
+  if (t >= 1.0f) return 0.0f;
+  const float a = 1.0f - t * t;
+  switch (profile_) {
+    case 1: return a;                     // dome: broad, rounded pile
+    case 2: return t < 0.5f ? 1.0f : 2.0f * (1.0f - t);  // plateau: flat top, linear skirt
+    case 3: return a * a * a;             // spike: narrow, concentrated, still rounded
+    default: return a * a;                // clay: medium rounded pile
+  }
+}
+
+float Inflate::max_slope() const {
+  switch (profile_) {
+    case 1: return 2.0f;
+    case 2: return 2.0f;
+    case 3: return 3.0f;
+    default: return 2.0f;
+  }
+}
+
 float Inflate::eval(const Vec3& p) const {
   const float d = base_->eval(p);
   const float db = brush_->eval(p);
-  const float w = (std::max)(0.0f, 1.0f - std::fabs(db) / falloff_);
-  return d - amount_ * w;
+  return d - amount_ * profile_weight(std::fabs(db) / falloff_);
 }
 
 void Inflate::write_json(std::ostream& os) const {
   os << "{\"type\":\"inflate\",\"amount\":" << amount_ << ",\"falloff\":" << falloff_
-     << ",\"base\":";
+     << ",\"profile\":" << profile_ << ",\"base\":";
   base_->write_json(os);
   os << ",\"brush\":";
   brush_->write_json(os);
