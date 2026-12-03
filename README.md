@@ -1,5 +1,7 @@
 # PrintSDF
 
+[![build-and-test](https://github.com/cici-lab/PrintSDF/actions/workflows/ci.yml/badge.svg)](https://github.com/cici-lab/PrintSDF/actions/workflows/ci.yml)
+
 **A manufacturability-aware SDF modeling tool with in-domain defect detection and repair.**
 
 CS440/SE440 Computer Graphics — Final Project (Option 2, difficulty ★★½).

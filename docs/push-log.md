@@ -5,6 +5,9 @@ group can see *what* went up and *how it was verified*.
 
 | # | When (UTC+8) | Commits | What was pushed | Verified by |
 |---|---|---|---|---|
+| 1b | 2026-12-03 09:05 | `f745d2c` | **CI fix 3/3**: added every missing standard include after an include audit (GCC 15 on ubuntu-latest no longer pulls `<cstdint>` transitively) | run #12: ubuntu + windows **green** |
+| 1a | 2026-12-03 08:50 | `427821c` | CI diagnostics: build log tail is turned into a check annotation, so failures are readable without admin access | run #11: exposed the GCC 15 error |
+| 1 | 2026-12-03 08:47 | `f027277` | **CI fix 1+2/3**: viewer target is Win32-only (Linux died on `windows.h`); `NOMINMAX` + macro-proof `(std::min)/(std::max)` in `vec3.h` (MSVC died on the `min`/`max` macros); selftest registered as a ctest case | MSVC green, Ubuntu still red (GCC 15) |
 | 1 | 2026-12-02 22:05 | *(this commit)* `docs: usage guide + push log` | README usage guide (EN + 中文), `docs/push-log.md` | text only |
 | 2 | 2026-12-02 21:55 | `0cce3c9` | `shape-plaque` / `feel-plaque` CLI commands, straight-stroke single-box sweep, `docs/brush-shapes.png/pdf` figure | `brush-shapes`, `shape-plaque`, `feel-plaque` all PASS |
 | 3 | 2026-12-02 21:50 | `124bd47` | **A+C**: brush shapes (ball/box/plate/rod/cone), clay inflate feel, `Cylinder`/`RoundCone`/`Frame`/`Round`/`Inflate` nodes, keys `3`/`4` | `tests 112/112`, `selftest PASS`, 5 shapes watertight |
