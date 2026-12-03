@@ -4,6 +4,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "printsdf/json_value.h"
 #include "printsdf/ops.h"

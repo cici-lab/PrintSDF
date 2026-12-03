@@ -2,6 +2,9 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <cstddef>
+#include <memory>
+#include <string>
 
 #include "printsdf/json.h"
 #include "printsdf/mesh.h"

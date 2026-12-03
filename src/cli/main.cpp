@@ -5,6 +5,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <cstddef>
+#include <memory>
 
 #include "printsdf/json.h"
 #include "printsdf/mesh.h"

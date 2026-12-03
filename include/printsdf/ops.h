@@ -3,6 +3,7 @@
 #include <cmath>
 #include <ostream>
 #include <vector>
+#include <utility>
 
 #include "printsdf/sdf.h"
 
