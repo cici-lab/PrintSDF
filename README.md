@@ -171,7 +171,11 @@ and stroke `boundary 0, non-manifold 0, closed yes`; brush-shape volumes
 ball 0.9536 / box 0.9687 / plate 0.9107 / rod 0.9060 / cone 0.9260; clay 1.0075 vs boolean 0.9536.
 
 Figures: `docs/presets-grid.png` (six models), `docs/sculpt-tutorial.png` (four sculpting steps),
-`docs/brush-shapes.png` (five brush cross-sections and the two feels).
+`docs/brush-shapes.png` (five brush cross-sections and the two feels), `docs/painter-tools.png`
+(view-space brush, clay profiles, X symmetry).
+
+Acceptance checklist for the painter tools (commands, expected numbers, GUI steps):
+`docs/verify-painter-tools.zh.md`.
 
 ## Layout
 
