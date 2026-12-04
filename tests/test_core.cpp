@@ -384,7 +384,7 @@ int main() {
         st.normals.push_back(Vec3(0, 0, 1));
       }
       p.strokes.push_back(st);
-      const MeshStats ms = analyse(surface_nets(*build_scene(p), scene_bounds(p), 80));
+      const MeshStats ms = analyse(surface_nets(*build_scene(p), scene_bounds(p), 96));
       volumes[style] = ms.volume;
       closed_all = closed_all && ms.closed;
     }

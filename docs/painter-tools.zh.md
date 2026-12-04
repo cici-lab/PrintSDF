@@ -32,12 +32,12 @@ a sharp crest puts two surface sheets in one voxel and the dual-grid mesher cann
 |---|---|---|---|
 | 1 | boolean | – (smooth union) | welded tube |
 | 2 | clay | `(1 - t²)²` | medium rounded pile |
-| 3 | clay-dome | `1 - t²` | broad rounded pile |
-| 4 | clay-plateau | `1` for `t < 0.5`, then `2(1-t)` | flat-topped pile |
+| 3 | clay-dome | `(1 - t²)^1.5` | broad rounded pile |
+| 4 | clay-plateau | `1` for `t <= 0.35`, then a smoothstep skirt | flat-topped pile |
 | 5 | clay-spike | `(1 - t²)³` | narrow, concentrated pile |
 
-Measured pile volumes on the same plaque (96³): boolean 0.5681, clay 0.5717, dome 0.5735,
-plateau 0.5747, spike 0.5749 — pairwise distinct, all watertight.
+Measured pile volumes on the same plaque (96³): boolean 0.5681, clay 0.5739, dome 0.5746,
+plateau 0.5765, spike 0.5767 — pairwise distinct, all watertight.
 
 ## X symmetry (key `M`)
 

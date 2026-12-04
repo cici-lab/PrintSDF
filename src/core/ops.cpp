@@ -186,8 +186,8 @@ float Inflate::profile_weight(float t) const {
   switch (profile_) {
     case 1: return a * std::sqrt(a);      // dome: broad, rounded, C1 at both ends
     case 2: {                             // plateau: flat top, smoothstep skirt
-      if (t < 0.5f) return 1.0f;
-      const float u = (t - 0.5f) * 2.0f;  // 0..1
+      if (t <= 0.35f) return 1.0f;
+      const float u = (t - 0.35f) / 0.65f;  // 0..1
       return 1.0f - u * u * (3.0f - 2.0f * u);
     }
     case 3: return a * a * a;             // spike: narrow, concentrated, still rounded
@@ -198,7 +198,7 @@ float Inflate::profile_weight(float t) const {
 float Inflate::max_slope() const {
   switch (profile_) {
     case 1: return 2.0f;
-    case 2: return 2.0f;
+    case 2: return 3.0f;
     case 3: return 2.0f;
     default: return 2.0f;
   }

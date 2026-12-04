@@ -1041,6 +1041,11 @@ int do_selftest() {
       p.strokes.push_back(s);
       const MeshStats ms = analyse(surface_nets(*build_scene(p), scene_bounds(p), 96));
       volumes[style] = ms.volume;
+      if (getenv("PRINTSDF_STORY_DIAG")) {
+        std::printf("    style %d: bnd %d nm %d comps %d closed %s volume %.5f\n", style,
+                    ms.boundary_edges, ms.nonmanifold_edges, ms.components,
+                    ms.closed ? "yes" : "NO", ms.volume);
+      }
       all_closed = all_closed && ms.closed;
     }
     expect(all_closed, "all five clay styles stay watertight");
