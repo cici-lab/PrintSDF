@@ -25,8 +25,13 @@ add_library(printsdf_core STATIC
   src/core/json_parse.cpp
   src/core/stroke_builder.cpp
   src/core/scene.cpp
+  src/core/analysis.cpp
+  src/core/report.cpp
+  src/core/feature_histogram.cpp
+  src/core/opening.cpp
   src/render/cpu_renderer.cpp
   src/render/surface_nets.cpp
+  src/render/heatmap.cpp
 )
 target_include_directories(printsdf_core PUBLIC include src)
 target_link_libraries(printsdf_core PUBLIC Threads::Threads)
