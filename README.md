@@ -154,6 +154,19 @@ Two modes: **ORBIT** (default) and **SCULPT** (`Tab`, or hold `Space`).
 ./build/printsdf_cli selftest              # save -> load -> render -> export round trip
 ```
 
+## End-to-end demo
+
+`docs/demo/story.mp4` is a 24 s captioned walkthrough of one session: sculpt -> save (`scene.json`)
+-> export (`out.obj` + `out.stl`, watertight report) -> reload. The twelve frames are rendered by
+the same engine, and the numbers in the captions come from the run itself.
+
+```powershell
+.\build\printsdf_cli.exe story story_out 128 720 540   # regenerate frames + files
+python scripts/make-story-video.py                      # rebuild docs/demo/story.mp4
+```
+
+See `docs/demo/README.md` for the step list; `docs/demo/storyboard.png` is the contact sheet.
+
 ## Verify the build
 
 ```bash

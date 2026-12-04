@@ -5,6 +5,7 @@ group can see *what* went up and *how it was verified*.
 
 | # | When (UTC+8) | Commits | What was pushed | Verified by |
 |---|---|---|---|---|
+| 3 | 2026-12-03 12:10 | *(this commit)* | **end-to-end demo**: `printsdf_cli story` (12 scripted steps), `docs/demo/story.mp4` (24 s, captioned), `storyboard.png`, saved `scene.json`, regeneration script + README section | `story: PASS`, export `closed yes, volume 0.9426, 132320 tris`; video 1280x960 / 24 s |
 | 2b | 2026-12-03 10:40 | *(this commit)* | **B + profiles + symmetry**: view-space brush (`V`), pill decal, `Slab`/`SmoothIntersection`, five clay profiles (`4`), X symmetry (`M`), `painter-demo` + figure + docs | tests 136/136, selftest PASS, `painter-demo` PASS, MSVC + WSL green, CI run pending |
 | 1b | 2026-12-03 09:05 | `f745d2c` | **CI fix 3/3**: added every missing standard include after an include audit (GCC 15 on ubuntu-latest no longer pulls `<cstdint>` transitively) | run #12: ubuntu + windows **green** |
 | 1a | 2026-12-03 08:50 | `427821c` | CI diagnostics: build log tail is turned into a check annotation, so failures are readable without admin access | run #11: exposed the GCC 15 error |

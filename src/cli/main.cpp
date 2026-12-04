@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 
 #include "printsdf/json.h"
@@ -592,6 +593,164 @@ int do_painter_demo(const std::string& prefix, int resolution) {
   return ok ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------------------------
+// story: the full loop (sculpt -> save -> export -> reload) rendered as a sequence of frames plus a
+// caption list. The frames are turned into a video by scripts/make-story-video.py.
+// ---------------------------------------------------------------------------------------------
+namespace {
+
+Stroke story_arc(int kind, int shape, int style, int space, float radius, float blend, float t0,
+                 float t1, float height, float side) {
+  Stroke s;
+  s.kind = kind;
+  s.shape = shape;
+  s.style = style;
+  s.space = space;
+  s.radius = radius;
+  s.blend = blend;
+  s.view_u = Vec3(1, 0, 0);
+  s.view_v = Vec3(0, 1, 0);
+  s.view_w = Vec3(0, 0, 1);
+  for (int i = 0; i < 10; ++i) {
+    const float t = t0 + (t1 - t0) * static_cast<float>(i) / 9.0f;
+    const Vec3 n = normalize(Vec3(std::cos(t) * side, height + std::sin(t) * 0.55f, 0.80f));
+    const float offset = (kind == 0 ? -0.30f : 0.35f) * radius;
+    s.path.push_back(n * 0.60f + n * offset);
+    s.normals.push_back(n);
+  }
+  return s;
+}
+
+}  // namespace
+
+int do_story(const std::string& out_dir, int resolution, int width, int height) {
+  std::error_code ec;
+  std::filesystem::create_directories(out_dir, ec);
+  if (ec) {
+    std::fprintf(stderr, "cannot create %s\n", out_dir.c_str());
+    return 1;
+  }
+
+  char path[512];
+  std::snprintf(path, sizeof(path), "%s/story_captions.txt", out_dir.c_str());
+  std::FILE* captions = std::fopen(path, "w");
+  if (!captions) {
+    std::fprintf(stderr, "cannot write %s\n", path);
+    return 1;
+  }
+
+  RenderSettings rs;
+  rs.width = width;
+  rs.height = height;
+  std::vector<unsigned char> rgb(static_cast<std::size_t>(3) * width * height);
+  int frame = 0;
+
+  auto emit = [&](const SceneParams& p, const std::string& caption) {
+    const auto scene = build_scene(p);
+    char cam_yaw = 0;
+    (void)cam_yaw;
+    const Camera cam = orbit_camera(0.95f + 0.012f * static_cast<float>(frame), 0.40f,
+                                    2.35f + 0.10f * std::sin(0.35f * static_cast<float>(frame)));
+    RenderStats stats;
+    render_cpu_threaded(*scene, cam, rs, rgb.data(), &stats, 6);
+    char fn[512];
+    std::snprintf(fn, sizeof(fn), "%s/frame_%03d.ppm", out_dir.c_str(), frame);
+    write_ppm(fn, width, height, rgb.data());
+    std::fprintf(captions, "%03d|%s\n", frame, caption.c_str());
+    std::printf("[%02d] %s\n", frame, caption.c_str());
+    if (getenv("PRINTSDF_STORY_DIAG")) {
+      const Mesh probe = surface_nets(*scene, scene_bounds(p), 96);
+      const MeshStats pst = analyse(probe);
+      std::printf("     diag: bnd %d  nm %d  comps %d  closed %s  volume %.5f\n",
+                  pst.boundary_edges, pst.nonmanifold_edges, pst.components,
+                  pst.closed ? "yes" : "NO", pst.volume);
+    }
+    ++frame;
+  };
+
+  SceneParams p;
+  p.preset = 1;  // sphere base
+
+  emit(p, "1  start: press 1 for the sphere base");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kBall), 0, 0, 0.105f, 0.04f, -0.55f, 0.05f, 0.42f, 1.0f));
+  emit(p, "2  Tab -> sculpt, drag once: one continuous stroke (build)");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kBall), 0, 0, 0.105f, 0.04f, -0.55f, 0.05f, 0.42f, -1.0f));
+  emit(p, "3  second drag on the other side: strokes 2");
+
+  p.strokes.push_back(story_arc(1, static_cast<int>(BrushShape::kBall), 0, 0, 0.105f, 0.03f, 0.55f, 1.25f, -0.05f, 1.0f));
+  emit(p, "4  hold Ctrl and drag: carve a groove (strokes 3)");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kPlate), 0, 0, 0.10f, 0.03f, -1.15f, -0.45f, 0.02f, 1.0f));
+  emit(p, "5  press 3 -> shape plate: a flat chisel band");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kPill), 0, 1, 0.105f, 0.04f, 0.45f, 1.15f, 0.28f, -1.0f));
+  emit(p, "6  press V -> view space, pill: a screen-space decal");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kBall), static_cast<int>(BrushStyle::kClayDome), 0, 0.105f, 0.05f, -1.25f, -0.65f, 0.26f, -1.0f));
+  emit(p, "7  press 4 -> clay-dome: a rounded clay pile");
+
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kBall), static_cast<int>(BrushStyle::kClayPlateau), 0, 0.105f, 0.05f, 0.10f, 0.75f, -0.30f, 1.0f));
+  emit(p, "8  press 4 again -> clay-plateau: a flat-topped pile");
+
+  p.symmetry = 1;
+  p.strokes.push_back(story_arc(0, static_cast<int>(BrushShape::kBall), 0, 0, 0.10f, 0.04f, -0.35f, 0.25f, 0.12f, -1.0f));
+  p.strokes.push_back(mirror_x(p.strokes.back()));
+  emit(p, "9  press M -> X symmetry: one drag, both sides");
+
+  char save_path[512];
+  std::snprintf(save_path, sizeof(save_path), "%s/scene.json", out_dir.c_str());
+  const bool saved = save_scene(save_path, p);
+  std::error_code size_ec;
+  const auto bytes = std::filesystem::file_size(save_path, size_ec);
+  {
+    char cap[512];
+    std::snprintf(cap, sizeof(cap),
+                  "10 press S -> scene.json saved (%zu strokes, %llu bytes, JSON v5)", p.strokes.size(),
+                  static_cast<unsigned long long>(size_ec ? 0 : bytes));
+    emit(p, cap);
+  }
+
+  char obj_path[512];
+  char stl_path[512];
+  std::snprintf(obj_path, sizeof(obj_path), "%s/out.obj", out_dir.c_str());
+  std::snprintf(stl_path, sizeof(stl_path), "%s/out.stl", out_dir.c_str());
+  const auto scene = build_scene(p);
+  const Mesh mesh = surface_nets(*scene, scene_bounds(p), resolution);
+  const MeshStats stats = analyse(mesh);
+  const bool exported = write_obj(obj_path, mesh) && write_stl(stl_path, mesh);
+  {
+    char cap[512];
+    std::snprintf(cap, sizeof(cap),
+                  "11 press E -> out.obj + out.stl: %zu triangles, closed=%s, volume %.3f",
+                  mesh.triangle_count(), stats.closed ? "yes" : "NO", stats.volume);
+    emit(p, cap);
+  }
+
+  SceneParams reloaded;
+  const bool loaded = load_scene(save_path, &reloaded);
+  {
+    char cap[512];
+    std::snprintf(cap, sizeof(cap),
+                  "12 press O -> reloaded scene.json: %zu strokes, symmetry %s, same shape",
+                  reloaded.strokes.size(), reloaded.symmetry ? "on" : "off");
+    emit(loaded ? reloaded : p, cap);
+  }
+
+  std::fclose(captions);
+  std::printf("story: %d frames in %s\n", frame, out_dir.c_str());
+  std::printf("  save   %s : %s\n", save_path, saved ? "ok" : "FAILED");
+  std::printf("  export %s : %s   (%zu triangles, closed %s, volume %.5f)\n", obj_path,
+              exported ? "ok" : "FAILED", mesh.triangle_count(), stats.closed ? "yes" : "NO",
+              stats.volume);
+  std::printf("  reload %s : %s (%zu strokes)\n", save_path, loaded ? "ok" : "FAILED",
+              reloaded.strokes.size());
+  const bool pass = saved && exported && loaded && stats.closed && reloaded.strokes.size() == p.strokes.size();
+  std::printf("story: %s\n", pass ? "PASS (sculpt -> save -> export -> reload)" : "FAIL");
+  return pass ? 0 : 1;
+}
+
 int do_selftest() {
   int failures = 0;
   auto expect = [&](bool cond, const char* what) {
@@ -1030,6 +1189,14 @@ int main(int argc, char** argv) {
     const std::string prefix = args.size() > 1 ? args[1] : "painter_";
     const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 96;
     return do_painter_demo(prefix, res);
+  }
+
+  if (args[0] == "story") {
+    const std::string dir = args.size() > 1 ? args[1] : "story_out";
+    const int res = args.size() > 2 ? std::atoi(args[2].c_str()) : 128;
+    const int w = args.size() > 3 ? std::atoi(args[3].c_str()) : 720;
+    const int h = args.size() > 4 ? std::atoi(args[4].c_str()) : 540;
+    return do_story(dir, res, w, h);
   }
 
   if (args[0] == "selftest") return do_selftest();

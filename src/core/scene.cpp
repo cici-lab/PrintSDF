@@ -339,7 +339,7 @@ NodePtr build_scene(const SceneParams& p) {
       // Push the surface along its own normal: no boolean, no hard edge.
       // The style selects the radial profile (linear / dome / plateau / spike).
       const float amount = (s.kind == 0 ? 1.0f : -1.0f) * (0.60f * s.radius);
-      const float falloff = (std::max)(1.2f * s.radius, 0.01f);
+      const float falloff = (std::max)(1.5f * s.radius, 0.012f);
       const int profile = s.style - static_cast<int>(BrushStyle::kClayLinear);
       node = std::make_shared<Inflate>(node, stroke, amount, falloff, profile);
       continue;
