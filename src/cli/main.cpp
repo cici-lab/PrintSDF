@@ -11,6 +11,7 @@
 
 #include "printsdf/json.h"
 #include "printsdf/mesh.h"
+#include "printsdf/mesh_io.h"
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
 #include "printsdf/stroke_builder.h"
@@ -751,6 +752,59 @@ int do_story(const std::string& out_dir, int resolution, int width, int height) 
   return pass ? 0 : 1;
 }
 
+// Re-reads an exported file from disk and validates it independently of the mesh in memory.
+int do_validate(const std::string& path) {
+  std::error_code size_ec;
+  const auto file_size = std::filesystem::file_size(path, size_ec);
+  if (size_ec) {
+    std::printf("validate: cannot open %s\n", path.c_str());
+    return 1;
+  }
+  const bool stl = looks_like_stl(path);
+  Mesh mesh;
+  const bool parsed = stl ? read_stl_binary(path, &mesh) : read_obj(path, &mesh);
+  std::printf("validate: %s (%s, %llu bytes)\n", path.c_str(), stl ? "binary STL" : "OBJ",
+              static_cast<unsigned long long>(file_size));
+  if (!parsed) {
+    std::printf("  PARSE FAILED - the file is truncated or not a %s we can read\n",
+                stl ? "binary STL" : "OBJ");
+    std::printf("  verdict: FAIL\n");
+    return 1;
+  }
+
+  const MeshStats stats = analyse(mesh);
+  const printsdf::ExportReport rep = inspect_mesh(mesh);
+  Aabb box;
+  for (const Vec3& p : mesh.positions) box.expand(p);
+  const Vec3 dim = box.size();
+
+  std::printf("  vertices %zu   triangles %zu   min edge %.7f   max edge %.7f\n", rep.vertices,
+              rep.triangles, rep.min_edge, rep.max_edge);
+  std::printf("  bbox  %.3f x %.3f x %.3f   (diagonal %.3f, model units)\n", dim.x, dim.y, dim.z,
+              rep.bbox_diagonal);
+  std::printf("  boundary edges %zu   non-manifold edges %zu   degenerate triangles %zu\n",
+              stats.boundary_edges, stats.nonmanifold_edges, rep.degenerate);
+  std::printf("  components %d   euler V-E+F %d   signed volume %.6f\n", stats.components,
+              rep.euler_characteristic, stats.volume);
+  std::printf("  watertight %s   outward winding %s\n", stats.closed ? "YES" : "NO",
+              rep.winding_consistent ? "YES" : "NO");
+
+  // Printing hint: slicers read 1 model unit as 1 mm.
+  const float target_mm = 40.0f;
+  if (rep.bbox_diagonal > 1e-6f) {
+    std::printf("  scale hint: at 1 unit = 1 mm this is %.1f mm across; scale x%.2f for %.0f mm\n",
+                rep.bbox_diagonal, target_mm / rep.bbox_diagonal, target_mm);
+  }
+
+  const bool pass = rep.ok && stats.components == 1 && stats.volume > 0.0f;
+  std::printf("  checks: %s\n", pass
+                                  ? "watertight, manifold, consistent winding, genus 0, single body"
+                                  : "see the values above (a FAIL means do not print it)");
+  std::printf("  verdict: %s\n", pass ? "PASS - the file re-imports as one printable solid"
+                                       : "FAIL");
+  return pass ? 0 : 1;
+}
+
 int do_selftest() {
   int failures = 0;
   auto expect = [&](bool cond, const char* what) {
@@ -1086,6 +1140,51 @@ int do_selftest() {
     expect(std::fabs(b.lo.x + b.hi.x) < 0.02f, "mirrored pair is symmetric in x");
   }
 
+  std::printf("selftest: export -> re-read -> validate\n");
+  {
+    SceneParams p;
+    p.preset = 2;  // box
+    Stroke s;
+    s.kind = 0;
+    s.shape = static_cast<int>(BrushShape::kBall);
+    s.radius = 0.12f;
+    s.blend = 0.05f;
+    for (int k = 0; k <= 8; ++k) {
+      const float t = -0.28f + 0.56f * static_cast<float>(k) / 8.0f;
+      s.path.push_back(Vec3(t, 0.0f, 0.40f - 0.30f * s.radius));
+      s.normals.push_back(Vec3(0, 0, 1));
+    }
+    p.strokes.push_back(s);
+
+    const auto scene = build_scene(p);
+    const Mesh mesh = surface_nets(*scene, scene_bounds(p), 96);
+    const MeshStats written = analyse(mesh);
+
+    const bool obj_ok = write_obj("selftest_export.obj", mesh);
+    const bool stl_ok = write_stl("selftest_export.stl", mesh);
+    expect(obj_ok && stl_ok, "export wrote OBJ and STL");
+
+    Mesh from_obj;
+    Mesh from_stl;
+    expect(read_obj("selftest_export.obj", &from_obj), "OBJ re-parses");
+    expect(read_stl_binary("selftest_export.stl", &from_stl), "binary STL re-parses");
+    expect(from_obj.triangles.size() == mesh.triangles.size(), "OBJ keeps every triangle");
+    expect(from_stl.triangles.size() == mesh.triangles.size(), "STL keeps every triangle");
+
+    const MeshStats obj_stats = analyse(from_obj);
+    const MeshStats stl_stats = analyse(from_stl);
+    const printsdf::ExportReport obj_rep = inspect_mesh(from_obj);
+    const printsdf::ExportReport stl_rep = inspect_mesh(from_stl);
+    std::printf("  OBJ: %zu tris, closed %s, volume %.5f, euler %d\n", obj_rep.triangles,
+                obj_stats.closed ? "yes" : "NO", obj_stats.volume, obj_rep.euler_characteristic);
+    std::printf("  STL: %zu tris, closed %s, volume %.5f, euler %d\n", stl_rep.triangles,
+                stl_stats.closed ? "yes" : "NO", stl_stats.volume, stl_rep.euler_characteristic);
+    expect(obj_rep.ok, "re-imported OBJ is printable (watertight, manifold, genus 0)");
+    expect(stl_rep.ok, "re-imported STL is printable");
+    expect(std::fabs(obj_stats.volume - written.volume) < 1e-3f, "OBJ volume matches the source");
+    expect(std::fabs(stl_stats.volume - written.volume) < 1e-3f, "STL volume matches the source");
+  }
+
   std::printf("selftest: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
   return failures == 0 ? 0 : 1;
 }
@@ -1202,6 +1301,11 @@ int main(int argc, char** argv) {
     const int w = args.size() > 3 ? std::atoi(args[3].c_str()) : 720;
     const int h = args.size() > 4 ? std::atoi(args[4].c_str()) : 540;
     return do_story(dir, res, w, h);
+  }
+
+  if (args[0] == "validate") {
+    if (args.size() < 2) { std::printf("usage: printsdf_cli validate <file.obj|file.stl>\n"); return 1; }
+    return do_validate(args[1]);
   }
 
   if (args[0] == "selftest") return do_selftest();

@@ -5,6 +5,7 @@ group can see *what* went up and *how it was verified*.
 
 | # | When (UTC+8) | Commits | What was pushed | Verified by |
 |---|---|---|---|---|
+| 4 | 2026-12-03 13:20 | *(this commit)* | **export validation**: `printsdf_cli validate` (independent OBJ/STL re-read: welding, boundary/non-manifold/degenerate/Euler/winding checks, scale hint), `scripts/validate-with-trimesh.py`, `docs/export-validation.zh.md`, selftest export->re-read round trip | OBJ+STL PASS (135372 tris, volume 0.904491, Euler 2); trimesh PASS 2/2; negative tests: truncated STL and a missing face both FAIL |
 | 3 | 2026-12-03 12:10 | *(this commit)* | **end-to-end demo**: `printsdf_cli story` (12 scripted steps), `docs/demo/story.mp4` (24 s, captioned), `storyboard.png`, saved `scene.json`, regeneration script + README section | `story: PASS`, export `closed yes, volume 0.9426, 132320 tris`; video 1280x960 / 24 s |
 | 2b | 2026-12-03 10:40 | *(this commit)* | **B + profiles + symmetry**: view-space brush (`V`), pill decal, `Slab`/`SmoothIntersection`, five clay profiles (`4`), X symmetry (`M`), `painter-demo` + figure + docs | tests 136/136, selftest PASS, `painter-demo` PASS, MSVC + WSL green, CI run pending |
 | 1b | 2026-12-03 09:05 | `f745d2c` | **CI fix 3/3**: added every missing standard include after an include audit (GCC 15 on ubuntu-latest no longer pulls `<cstdint>` transitively) | run #12: ubuntu + windows **green** |

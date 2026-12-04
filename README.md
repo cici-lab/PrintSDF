@@ -154,6 +154,24 @@ Two modes: **ORBIT** (default) and **SCULPT** (`Tab`, or hold `Space`).
 ./build/printsdf_cli selftest              # save -> load -> render -> export round trip
 ```
 
+## Export and how to prove the files are usable
+
+Export is a conversion, not a guarantee, so every export is checked twice:
+
+```powershell
+.\build\printsdf_cli.exe export out.obj 128       # dual-grid surface nets -> OBJ
+.\build\printsdf_cli.exe export out.stl 128       # ... and binary STL
+.\build\printsdf_cli.exe validate out.obj         # re-read the file from disk and check it
+python scripts\validate-with-trimesh.py out.obj out.stl   # independent third-party check
+```
+
+`validate` re-parses the written file (welding the unindexed STL vertices), then reports boundary
+edges, non-manifold edges, degenerate triangles, Euler characteristic, winding and volume, plus a
+print-scale hint (1 model unit = 1 mm in slicers). It passes only for a single watertight, manifold,
+outward-oriented, genus-0 solid - and it fails truncated files and meshes with a missing face, which
+keeps it honest. The full evidence package (Blender / 3D Builder / slicer steps) is in
+`docs/export-validation.zh.md`.
+
 ## End-to-end demo
 
 `docs/demo/story.mp4` is a 24 s captioned walkthrough of one session: sculpt -> save (`scene.json`)
@@ -175,6 +193,7 @@ See `docs/demo/README.md` for the step list; `docs/demo/storyboard.png` is the c
 ./build/printsdf_cli stroke-sim out.obj 96      # one drag -> one stroke, watertight
 ./build/printsdf_cli brush-shapes brush_ 96     # five cross-sections, all watertight
 ./build/printsdf_cli clay-demo clay.obj 96      # boolean vs clay volume
+./build/printsdf_cli validate out.obj               # independent re-read + printable checks
 ./build/printsdf_cli shape-plaque p.ppm p.obj 128   # five cross-sections on one plaque
 ./build/printsdf_cli feel-plaque  p.ppm p.obj 128   # boolean vs clay on one plaque
 ```
