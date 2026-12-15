@@ -12,6 +12,7 @@
 
 #include "printsdf/json.h"
 #include "printsdf/mesh.h"
+#include "printsdf/mesh_io.h"
 #include "printsdf/ops.h"
 #include "printsdf/primitives.h"
 #include "printsdf/analysis.h"
@@ -60,6 +61,17 @@ void nearly(float a, float b, float tol, const char* what) {
 }  // namespace
 
 int main() {
+  // The shell's inner pole lies exactly on a grid vertex at this resolution.
+  // Checking just edge incidence misses coincident vertices with distinct indices.
+  {
+    SceneParams p;
+    p.preset = static_cast<int>(Preset::kThinShell) + 1;
+    const Mesh shell = surface_nets(*build_scene(p), scene_bounds(p), 128);
+    const ExportReport report = inspect_mesh(shell);
+    check(report.degenerate == 0, "thin shell at 128 has no collapsed triangles");
+    check(report.ok && analyse(shell).components == 1, "thin shell at 128 is one closed solid");
+  }
+
   // ---- sphere
   const Sphere sphere(1.0f);
   nearly(sphere.eval(Vec3(0, 0, 0)), -1.0f, 1e-6f, "sphere centre = -r");
@@ -428,13 +440,21 @@ int main() {
     doc.preset = 2;
     doc.symmetry = 1;
     Stroke vp = make_pill(1);
+    vp.view_u = Vec3(0.8f, 0.6f, 0);
+    vp.view_v = Vec3(-0.6f, 0.8f, 0);
+    vp.path.front().x = std::nextafter(0.25f, 1.0f);
     doc.strokes.push_back(vp);
     doc.strokes.push_back(mirror_x(vp));
     SceneParams reloaded;
     check(scene_from_json(scene_to_json(doc), &reloaded), "symmetry+space json parses");
     check(reloaded.symmetry == 1, "symmetry round trips");
     check(reloaded.strokes.size() == 2, "mirrored strokes round trip");
+    if (reloaded.strokes.size() != 2) return 1;
     check(reloaded.strokes[0].space == 1, "brush space round trips");
+    check(reloaded.strokes[0].view_v.x == vp.view_v.x &&
+          reloaded.strokes[1].view_v.x == -vp.view_v.x, "mirrored view axis survives reload");
+    check(!reloaded.strokes[0].path.empty() && reloaded.strokes[0].path.front().x == vp.path.front().x,
+          "stroke coordinates round trip without losing float precision");
     nearly(reloaded.strokes[0].view_w.z, 1.0f, 1e-5f, "view axis round trips");
   }
 
