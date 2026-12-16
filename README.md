@@ -14,6 +14,77 @@ checked instead of assumed.
 
 > **中文使用说明（当前整合版 · 含实时查看器、CLI、神经网络）**：[docs/USAGE.zh.md](docs/USAGE.zh.md)
 
+### 使用说明（中文速查）
+
+当前 `main` 把四部分合在同一个仓库：**雕刻 / 存读 / 导出**（Part 1）、**实时壁厚与悬垂热力图**（SDL3 查看器）、
+**material/source 属性与离线分析**（CLI）、**神经网络隐式场与设计自动化**（`neural/`，可选）。完整版见
+[docs/USAGE.zh.md](docs/USAGE.zh.md)。
+
+**构建（Windows，MinGW + Ninja）**
+
+```powershell
+cmake -S . -B build-rt -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release `
+      -DPRINTSDF_BUILD_SDL_VIEWER=ON -DPRINTSDF_FETCH_SDL3=ON -DPRINTSDF_BUILD_VIEWER=ON
+cmake --build build-rt
+```
+
+首次构建要联网下载 SDL3（约 20 分钟）；MSVC 用同样的 `-DPRINTSDF_BUILD_SDL_VIEWER=ON -DPRINTSDF_FETCH_SDL3=ON`
+也能编。产物：`build-rt/printsdf_viewer_sdl.exe`（实时查看器）、`build-rt/printsdf_cli.exe`（分析与导出）、
+`build-rt/printsdf_tests.exe`。
+
+**实时查看器 3 分钟上手**
+
+```powershell
+.\build-rt\printsdf_viewer_sdl.exe
+```
+
+`5` 薄壳 → `T` 看壁厚热图 → `-` / `=` 调阈值（只改判定，不改读数）→ `4` 杯 → `Tab` 进雕刻 → `2` 挖料、
+左键拖一笔看热图实时刷新 → `Z` 撤销 → `S` 存 → `E` 导出。`O` 读回、`I` 导入外部 OBJ/STL、`1`–`6` 换预设、
+`T` 循环 普通/壁厚/悬垂、`M` X 对称、`V` surface/view 笔刷空间、`Ctrl` 反向笔刷——完整键位表见
+[docs/USAGE.zh.md](docs/USAGE.zh.md)。`S`/`O`/`E` 的文件落在**进程当前目录**（`scene.json`、`out.obj`、
+`out.stl`），HUD 与终端会显示实际路径；同名已存在时需连按两次确认覆盖。
+
+**命令行：分析、导出、校验**（`[scene]` 可以是预设编号或自己捏的 `scene.json`）
+
+```powershell
+.\build-rt\printsdf_cli.exe report  rpt scene.json 64          # 水密 / 可导出报告
+.\build-rt\printsdf_cli.exe heatmap hm  scene.json 64 material  # 按 material 着色热图
+.\build-rt\printsdf_cli.exe export  out.obj 64 scene.json      # 网格导出 + 拓扑报告
+.\build-rt\printsdf_cli.exe validate out.obj                   # 独立复读校验（PASS/FAIL）
+```
+
+参数顺序注意：分析类是 `<cmd> <prefix> [scene] [res]`，`export` 是 `export <file> [res] [scene]`。
+
+**神经网络与设计自动化**（Python + PyTorch，可选）
+
+```powershell
+python -m pip install scikit-image onnx
+python -m neural.run_all --steps 14000 --recon-res 96 --cli build-rt/printsdf_cli.exe
+python -m neural.design all
+```
+
+`run_all` 录制 28 场景 → 训练 → 评估 → 导出 TorchScript / ONNX / 64³ bake；`neural.design` 在训练好的场上做
+隐码插值 `morph`、可微加厚 `thicken`（`p5_shell` 中位壁厚 0.052→0.102 u）、打印朝向 `orient`
+（`p6_bridge` 悬垂面积 29.0%→0.6%）。产物在 `exp/data/neural/`（git-ignored）；详见
+[docs/p2-neural-sdf.zh.md](docs/p2-neural-sdf.zh.md) 与 [docs/p2-design-demo.zh.md](docs/p2-design-demo.zh.md)。
+
+**当前验证状态**
+
+`printsdf_tests` **265 checks, 0 failures**；`ctest` **8/8**；`--replay acceptance` 输出 `ACCEPTANCE PASS`（33 帧）；
+`report` 对自己捏的 `scene.json`（杯 + 4 条笔画，64³）报 16,416 顶点 / boundary 0 / export-ready yes；
+`validate` 对根目录 `out.obj` / `out.stl` PASS；神经部分本机重训 band MAE 0.00216、厚度 1.48%、悬垂 1.20°、
+吞吐 6.34 M 点/s。
+
+**文档索引**
+
+| 想做什么 | 看哪里 |
+|---|---|
+| 完整中文使用说明（键位、CLI、神经、FAQ） | [docs/USAGE.zh.md](docs/USAGE.zh.md) |
+| 实时热力图原理 / 源码入口 / 交接 | [docs/realtime-viewer.zh.md](docs/realtime-viewer.zh.md) |
+| 属性契约与字段字典 | [docs/interface.md](docs/interface.md) · [docs/analysis_fields.md](docs/analysis_fields.md) |
+| 神经 SDF 与设计自动化 | [docs/p2-neural-sdf.zh.md](docs/p2-neural-sdf.zh.md) · [docs/p2-design-demo.zh.md](docs/p2-design-demo.zh.md) |
+| 导出与水密校验 | [docs/export-validation.zh.md](docs/export-validation.zh.md) |
+
 ---
 
 ## 实时壁厚与悬垂热力图 · SDL3 Viewer
