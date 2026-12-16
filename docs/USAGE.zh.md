@@ -207,11 +207,11 @@ python scripts\validate-with-trimesh.py out.obj out.stl   # 第三方独立校�
 
 ### 5.1 运行
 
-依赖：`torch`、`numpy`、`pandas`、`scipy`、`scikit-image`、`scikit-learn`、`matplotlib`、`trimesh`、`onnxruntime`。
+依赖：`torch`、`numpy`、`pandas`、`scipy`、`scikit-image`、`scikit-learn`、`matplotlib`、`trimesh`、`onnxruntime`，以及 `onnx`（`torch.onnx.export` 需要）。
 
 ```powershell
-# 本机 Python 3.11 已有 torch 2.6.0+cu124（CUDA 可用），只缺 scikit-image：
-"C:\Users\33852\AppData\Local\Programs\Python\Python311\python.exe" -m pip install scikit-image -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 本机 Python 3.11 已有 torch 2.6.0+cu124（CUDA 可用），需要装 scikit-image 与 onnx：
+"C:\Users\33852\AppData\Local\Programs\Python\Python311\python.exe" -m pip install scikit-image onnx -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 cd C:\Users\33852\Desktop\图形学\PrintSDF
 # 冒烟（约几分钟）
@@ -239,6 +239,21 @@ python -m neural.run_all
 
 带内 SDF MAE 0.00204、厚度相对误差 1.48%、悬垂角 1.15°、材质分类 99.97%、Chamfer 0.0056、28/28 导出 watertight、推理 5.06 M 点/秒（RX 7900 XTX）。
 设计局限见 `docs/p2-neural-sdf.zh.md`：每场景一个隐码（不是通用生成器）、远场只有符号没有距离语义、薄于约 2 格的壁在 96³ 重建会丢。
+
+### 5.4 设计自动化 demo（`neural/design.py`，从检测到行动）
+
+在已经训练好的模型上做三件“用梯度做事”的 demo（**不重新训练**，约 1 分钟）：
+
+    python -m neural.design all
+    # 或单独运行
+    python -m neural.design morph   --a p1_sphere --b p4_cup
+    python -m neural.design thicken --scene p5_shell --target 0.085 --anchor 0 --steps 600
+    python -m neural.design orient  --scenes p3_dumbbell p4_cup p5_shell p6_bridge
+
+- **morph**：两个场景的隐码线性插值出 5 个中间形状，全部 watertight；
+- **thicken**：冻结网络、只优化 32 维隐码 `z` 最小化 `relu(target − thickness)²`。本机实测 `p5_shell`：中位厚度 0.052 → 0.102 u、<0.085 占比 100% → 7.1%、体积 0.103 → 0.188、与 GT Chamfer 0.0064 → 0.0292，网格仍 watertight；
+- **orient**：球面 4000+ 方向搜索最小悬垂面积占比。`p6_bridge` 29.0% → 0.6%，`p4_cup` 12.4% → 9.5%，`p3_dumbbell` 16.4% → 11.5%；
+- 局部修复（带锚定）的失败记录与逐项数字见 `docs/p2-design-demo.zh.md`，产物在 `exp/data/neural/design/`。
 
 ---
 

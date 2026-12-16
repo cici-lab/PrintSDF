@@ -50,8 +50,9 @@ p2_summary.json               one-file summary (model, throughput, aggregate met
 ## Dependencies
 
 `torch` (ROCm build on the team machine), `numpy`, `pandas`, `scipy`, `scikit-image`,
-`scikit-learn`, `matplotlib`, `trimesh`, `onnxruntime`. All are already installed globally; do
-not create a virtualenv for this part - it would hide the ROCm torch build.
+`scikit-learn`, `matplotlib`, `trimesh`, `onnxruntime`, `onnx` (for `torch.onnx.export`). All
+are already installed globally; do not create a virtualenv for this part - it would hide the
+ROCm torch build.
 
 ## Recording (`printsdf_cli dataset`)
 
@@ -112,6 +113,25 @@ python -m neural.export_mesh --scene p4_cup --out exp/data/neural/exports/p4_cup
 * **Part 4 (export + slicing):** `mesh_scene(...)` returns a marching-cubes mesh in model units
   (1 unit = 1 mm, as part 1); the checkpoint survives `torch.save`/`torch.load` unchanged, and
   ONNX/TorchScript reloads are verified against the live model.
+
+## Design demos (inverse design, no retraining)
+
+`neural/design.py` uses the trained field as a differentiable function:
+
+    python -m neural.design all
+    python -m neural.design morph   --a p1_sphere --b p4_cup
+    python -m neural.design thicken --scene p5_shell --target 0.085 --anchor 0 --steps 600
+    python -m neural.design orient  --scenes p3_dumbbell p4_cup p5_shell p6_bridge
+
+* **morph** linearly interpolates two 32-D latents and exports the intermediate meshes;
+* **thicken** freezes the network and optimises only `z` against the thickness head
+  (`relu(target - thickness)^2`, optional surface anchor); on `p5_shell` it raises the median
+  wall from 0.052 to 0.102 u (below-target vertices 100% -> 7.1%), volume +82%, watertight;
+* **orient** searches ~4000 print-up directions for the minimum overhang-area fraction.
+
+Outputs go to `exp/data/neural/design/` (git-ignored) with `design_report.md` and PNGs.
+Numbers, the local-retrain notes and the honest local-repair limitation are in
+`docs/p2-design-demo.zh.md`.
 
 ## Verification (part of the final checklist)
 

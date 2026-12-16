@@ -277,6 +277,10 @@ python -m neural.run_all            # record -> train -> evaluate -> export (~5 
 Design, results and the acceptance numbers are in `neural/README.md` and
 `docs/p2-neural-sdf.zh.md`; the recording entry point is `printsdf_cli dataset`.
 
+Design automation on top of the trained field (latent interpolation, differentiable wall
+thickening, print-orientation search): `python -m neural.design all`, see
+`docs/p2-design-demo.zh.md`.
+
 ## Verify the build
 
 ```bash
